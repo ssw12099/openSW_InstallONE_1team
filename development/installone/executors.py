@@ -1,0 +1,193 @@
+"""One remote boundary: run/readiness/reconcile. No AI or user command strings."""
+import base64
+import gzip
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+from .settings import ROOT
+from .models import MOCK_PACKAGES, ProgramInput
+
+
+class MockExecutor:
+    def __init__(self, scenarios=None):
+        self.scenarios = scenarios or {}
+
+    def readiness(self, device, profile):
+        return {'status': 'mock_ready', 'message': '모의 준비 상태. 실제 연결·인증·권한·다운로드 미검증.'}
+
+    def search(self, device, query):
+        # shortcut: 체험 검색 데이터. 실제 검색은 대상 PC의 Microsoft WinGet 카탈로그를 사용한다.
+        return [dict(name=n, package_id=i, versions=[v]) for n, i, v in MOCK_PACKAGES if query.lower() in (n + ' ' + i).lower()]
+
+    def run(self, device, profile, emit):
+        for stage, message in [('connection', '모의 연결'), ('preflight', '모의 사전 확인'),
+                               ('install', '모의 설치'), ('verification', '모의 버전·예제·pip 검사')]:
+            emit(stage, message)
+        status = self.scenarios.get(device['seat'], 'mock_installed')
+        return {'status': status, 'version': profile['version'], 'example': '42' if profile.get('engine') != 'winget' else '', 'pip': 'mock' if profile.get('engine') != 'winget' else '',
+                'verification': profile.get('verification', 'python_runtime'),
+                'student_verified': False, 'message': '모의 결과. 실제 PC 접속·설치·검증 없음.'}
+
+    def reconcile(self, device, profile, emit):
+        emit('reconcile', '모의 상태 재조회')
+        return {'status': 'not_installed', 'message': '모의 작업 잠금 해제. 새 계획을 확인하세요.'}
+
+
+class SSHExecutor:
+    def __init__(self, settings, runner=None, expected_configuration=None):
+        self.settings, self.runner = settings, runner or subprocess.run
+        self.expected_configuration = expected_configuration
+
+    def call(self, device, profile, action, timeout=45):
+        if self.expected_configuration is not None:
+            expected = self.expected_configuration
+            if isinstance(expected, dict):
+                expected = expected.get(device.get('id'))
+                current = self.settings.fingerprint(device['credential_id'])
+            else:
+                # Existing saved jobs retain their original whole-settings safety check.
+                current = self.settings.fingerprint()
+            if not expected or current != expected:
+                return {'status': 'configuration_error'}
+        if not device['approved_test_vm']:
+            return {'status': 'configuration_error'}
+        try:
+            addresses = {'127.0.0.1', '0.0.0.0'} | {item[4][0] for item in socket.getaddrinfo(socket.gethostname(), None)}
+            if device['host'] in addresses:
+                return {'status': 'configuration_error'}
+            credential = self.settings.credentials()[device['credential_id']]
+            if set(credential) != {'user', 'identity_file', 'known_hosts'}:
+                raise ValueError()
+            if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}', credential['user']):
+                raise ValueError()
+            for name in ('identity_file', 'known_hosts'):
+                if not Path(credential[name]).is_absolute() or not Path(credential[name]).is_file():
+                    raise ValueError()
+        except (ValueError, KeyError, TypeError, OSError):
+            return {'status': 'configuration_error'}
+        is_winget = profile.get('engine') == 'winget'
+        keys = ('version', 'scope', 'package_id', 'query') if is_winget else ('version', 'scope', 'target', 'source')
+        config = {key: profile[key] for key in keys if key in profile}
+        config.update(device_uuid=device['device_uuid'], action=action)
+        encoded_config = base64.b64encode(json.dumps(config).encode()).decode()
+        script = "$config = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encoded_config + "')) | ConvertFrom-Json\n"
+        script += (ROOT / 'scripts' / ('winget_task.ps1' if is_winget else 'python_task.ps1')).read_text(encoding='utf-8')
+        # Windows OpenSSH's default cmd shell limits command length; compress the fixed script.
+        compressed = base64.b64encode(gzip.compress(script.encode(), mtime=0)).decode()
+        wrapper = "$m=[IO.MemoryStream]::new([Convert]::FromBase64String('" + compressed + "'));$g=[IO.Compression.GzipStream]::new($m,[IO.Compression.CompressionMode]::Decompress);$r=[IO.StreamReader]::new($g);& ([scriptblock]::Create($r.ReadToEnd()))"
+        # The wrapper is fixed ASCII; only base64 data varies, so shell metacharacters cannot enter it.
+        command = 'powershell.exe -NoLogo -NoProfile -NonInteractive -Command "' + wrapper + '"'
+        if len(command) > 8000:
+            return {'status': 'configuration_error'}
+        args = ['ssh', '-F', 'NUL' if os.name == 'nt' else '/dev/null', '-T',
+                '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes', '-o', 'StrictHostKeyChecking=yes',
+                '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=2',
+                '-o', f'UserKnownHostsFile={credential["known_hosts"]}', '-i', credential['identity_file'],
+                '-p', str(device['port']), f'{credential["user"]}@{device["host"]}', command]
+        try:
+            completed = self.runner(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout,
+                                    text=True, encoding='utf-8', errors='replace',
+                                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            if completed.returncode == 255:
+                if action == 'install':
+                    return {'status': 'unknown'}
+                error = completed.stderr.lower()
+                kind = 'authentication_failed' if 'permission denied' in error else ('host_key_failed' if 'host key' in error else 'connection_failed')
+                return {'status': kind}
+            if completed.returncode != 0 or len(completed.stdout) > 20000:
+                return {'status': 'unknown'}
+            value = json.loads(completed.stdout.strip())
+            if not isinstance(value, dict) or value.get('device_uuid') != device['device_uuid']:
+                return {'status': 'identity_mismatch'}
+            if action == 'search' and is_winget and value.get('status') == 'found':
+                items = value.get('packages')
+                if not isinstance(items, list) or len(items) > 20:
+                    return {'status': 'unknown'}
+                for item in items:
+                    if not isinstance(item, dict) or set(item) != {'name', 'package_id', 'versions'} or not isinstance(item['versions'], list) or not 1 <= len(item['versions']) <= 20:
+                        return {'status': 'unknown'}
+                    for version in item['versions']:
+                        ProgramInput(name=item['name'], package_id=item['package_id'], version=version, scope='machine')
+                return value
+            allowed = {'ready', 'missing', 'invalid', 'busy', 'verified', 'installed', 'reused',
+                       'identity_mismatch', 'unsupported_os', 'permission_failed', 'verification_failed', 'install_failed', 'package_manager_missing', 'reboot_required', 'unknown'}
+            if value.get('status') not in allowed:
+                return {'status': 'unknown'}
+            if value['status'] in ('verified', 'installed', 'reused'):
+                exit_code = value.get('installer_exit_code')
+                if exit_code is not None and (type(exit_code) is not int or exit_code != 0):
+                    return {'status': 'verification_failed'}
+                if is_winget:
+                    if (value.get('version') != profile['version'] or value.get('package_id') != profile['package_id']
+                            or value.get('verification') != 'package_inventory' or value.get('scope') != profile['scope']
+                            or value.get('student_verified') is not False):
+                        return {'status': 'verification_failed'}
+                    if value.get('scope_verified') is not True:
+                        return {'status': 'verification_failed', 'reason': 'scope_unverified', 'scope_verified': False,
+                                'message': '설치 목록은 있지만 요청한 사용자 범위의 제품 코드·정확한 버전이 확인되지 않았습니다. 관리자 점검이 필요합니다.'}
+                elif (value.get('version') != profile['version'] or value.get('example') != '42'
+                        or not isinstance(value.get('pip'), str) or not re.fullmatch(r'\d+(?:\.\d+){1,3}', value['pip'])
+                        or value.get('scope') != profile['scope'] or value.get('student_verified') is not False):
+                    return {'status': 'verification_failed'}
+            return {key: value[key] for key in ('status', 'device_uuid', 'package_id', 'version', 'example', 'pip', 'scope',
+                    'verification', 'scope_verified', 'student_verified', 'installer_exit_code') if key in value}
+        except (subprocess.TimeoutExpired, OSError, ValueError, TypeError):
+            return {'status': 'unknown'}
+
+    def search(self, device, query):
+        result = self.call(device, {'engine': 'winget', 'query': query, 'scope': 'remote_user'}, 'search', timeout=90)
+        if result['status'] != 'found':
+            raise ValueError('프로그램 검색 연결을 확인하세요. PC 준비 도구와 WinGet 모듈이 필요합니다. (' + result['status'] + ')')
+        return result['packages']
+
+    def readiness(self, device, profile):
+        value = self.call(device, profile, 'readiness')
+        labels = {'ready': '연결·키 인증·장치 UUID·OS·설치 범위 권한 확인. 다운로드와 학생 계정 미검증.',
+                  'authentication_failed': 'SSH 키 인증 실패. 계정·공개키 등록을 확인하세요.',
+                  'host_key_failed': '호스트 키 불일치 또는 미등록. 관리자가 VM 지문을 직접 확인하세요.',
+                  'identity_mismatch': '등록 UUID와 실제 장치가 다릅니다. 설치하지 않습니다.',
+                  'permission_failed': '선택한 설치 범위에 필요한 권한이 없습니다.',
+                  'configuration_error': '승인 대상·로컬 자격 증명·호스트 주소 설정을 확인하세요.',
+                  'package_manager_missing': 'PC 준비 도구에서 프로그램 설치 기능(WinGet)을 준비하세요.',
+                  'busy': '진행 중이거나 이전 실행 표시가 남아 있습니다. 관리자 확인 필요.'}
+        return {**value, 'message': labels.get(value['status'], '연결/준비 상태 미확인. 네트워크·서비스·정책을 점검하세요. 전원 상태는 단정할 수 없습니다.')}
+
+    def run(self, device, profile, emit):
+        emit('connection', 'SSH 인증·장치 식별·권한 확인 (최대 45초)')
+        ready = self.readiness(device, profile)
+        if ready['status'] != 'ready':
+            return {'status': 'needs_review' if ready['status'] in ('busy', 'unknown') else 'connection_failed',
+                    'reason': ready['status'], 'message': ready['message']}
+        checks = '패키지 ID·설치 목록 버전' if profile.get('engine') == 'winget' else '버전·예제 42·pip'
+        emit('preflight', '기존 ' + checks + ' 확인 (최대 45초)')
+        probe = self.call(device, profile, 'probe')
+        if probe['status'] == 'verified':
+            return {**probe, 'status': 'reused', 'message': '기존 설치 재사용. ' + checks + ' 확인. 학생 계정 사용은 별도 확인.'}
+        if probe['status'] in ('invalid', 'verification_failed'):
+            return {**probe, 'status': 'verification_failed', 'message': probe.get('message', '기존 전용 경로 검증 실패. 덮어쓰지 않았습니다.')}
+        if probe['status'] != 'missing':
+            return {'status': 'needs_review', 'reason': probe['status'], 'message': '기존 설치 상태 불명. 설치 명령을 보내지 않았습니다.'}
+        emit('install', '등록한 출처에서 다운로드·설치 요청 (최대 900초, 세부 진행률 미수집)')
+        result = self.call(device, profile, 'install', timeout=900)
+        emit('verification', checks + ' 결과 확인')
+        if result['status'] == 'reboot_required':
+            return {**result, 'status': 'needs_review', 'reason': 'reboot_required', 'message': '설치기가 재부팅 필요를 보고했습니다. 자동 재부팅하지 않습니다. 관리자 확인과 재부팅 후 검증 전에는 설치 성공으로 집계하지 않습니다.'}
+        if result['status'] in ('installed', 'reused'):
+            return {**result, 'message': checks + ' 확인 완료. 학생 계정 사용은 별도 확인.'}
+        if result['status'] in ('install_failed', 'verification_failed'):
+            return {**result, 'message': result.get('message', '설치 또는 검증 실패. VM 상태를 확인하세요.')}
+        emit('reconcile', '응답 불명. 설치를 재전송하지 않고 상태만 별도 조회')
+        return self.reconcile(device, profile, emit)
+
+    def reconcile(self, device, profile, emit):
+        result = self.call(device, profile, 'probe')
+        if result['status'] == 'verified':
+            return {**result, 'status': 'verified_after_review', 'message': '별도 조회에서 검증 완료. 신규/재사용 구분은 미확정.'}
+        if result['status'] == 'missing':
+            return {'status': 'not_installed', 'message': '전용 설치 없음·진행 표시 없음 확인. 새 계획 확인 후 재시도 가능.'}
+        if result['status'] in ('invalid', 'verification_failed'):
+            return {**result, 'status': 'verification_failed', 'message': result.get('message', '진행 표시 없음, 기존 설치 검증 실패. 관리자 점검 필요.')}
+        return {'status': 'needs_review', 'reason': result['status'], 'message': '설치 진행 또는 상태 불명. 잠금 유지. VM에서 진행 표시와 프로세스를 확인하세요.'}

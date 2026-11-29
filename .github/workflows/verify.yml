@@ -1,0 +1,44 @@
+name: Verify InstallONE
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python: '3.11'
+            node: '22.13.1'
+          - python: '3.14.10'
+            node: '26.12.1'
+    defaults:
+      run:
+        working-directory: development
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: ${{ matrix.node }}
+      - run: python -m pip install -r requirements.lock.txt
+      - run: python -m pip check
+      - run: python -B -X utf8 -m unittest discover -s tests -v
+      - run: npm ci
+        working-directory: development/frontend
+      - run: npm test
+        working-directory: development/frontend
+      - run: npm run lint
+        working-directory: development/frontend
+      - run: npm run build
+        working-directory: development/frontend
+      - run: python -X utf8 scripts/run_ui_smoke.py
+      - run: npm audit --audit-level=low
+        working-directory: development/frontend
+      - run: git diff --check

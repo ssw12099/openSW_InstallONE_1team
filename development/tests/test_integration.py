@@ -1,0 +1,709 @@
+"""Offline API, database, concurrency and provider-contract regression checks."""
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+import subprocess
+from pathlib import Path
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import Mock, patch
+import uuid
+import httpx
+from fastapi.testclient import TestClient
+from fastapi.staticfiles import StaticFiles
+from installone.ai import AIError, Interpreter, strict_json
+from installone.executors import MockExecutor, SSHExecutor
+from installone.models import AIResult, Device, ProfileEdit, Turn, profile_data
+from installone.service import Service
+from installone.settings import Settings
+from installone.storage import Conflict, Store, dump
+from installone.web import create_app
+
+def setUpModule():
+    global network_guard, process_guard
+    network_guard = patch('httpx.HTTPTransport.handle_request', side_effect=AssertionError('External HTTP forbidden'))
+    process_guard = patch('subprocess.Popen', side_effect=AssertionError('External process forbidden'))
+    network_guard.start()
+    process_guard.start()
+
+
+def tearDownModule():
+    network_guard.stop()
+    process_guard.stop()
+
+
+def parsed(**changes):
+    return dict(status='ready', seats=[1, 2, 3, 4], all_seats=False, profile='python-lab',
+                version='', scope='', question='', unsupported=[], **changes)
+
+
+class APITests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / 'test.sqlite3'
+        self.settings = Settings(env_path=Path(self.tmp.name) / '.env')
+        self.app = create_app(self.path, self.settings)
+        self.client = TestClient(self.app, base_url='http://127.0.0.1:8765')
+        self.client.__enter__()
+        self.addCleanup(self.client.__exit__, None, None, None)
+        self.catalog = self.client.get('/api/catalog').json()
+        self.headers = {'X-InstallONE-Token': self.catalog['token']}
+        self.service = self.app.state.service
+
+    def post(self, path, body, status=200):
+        response = self.client.post('/api' + path, json=body, headers=self.headers)
+        self.assertEqual(response.status_code, status, response.text)
+        return response.json()
+
+    def plan(self, text='1~4번 파이썬 준비해줘', **changes):
+        return self.post('/conversations/turn', {'text': text, 'lab_id': 'demo', **changes})
+
+    def ref(self, plan):
+        return {'plan_id': plan['plan_id'], 'version': plan['plan_version']}
+
+    def execute(self, plan):
+        ref = self.ref(plan)
+        self.post('/plans/confirm', ref)
+        return self.post('/jobs', ref)['job_id']
+
+    def finish(self, job):
+        for _ in range(100):
+            result = self.client.get('/api/jobs/' + job).json()
+            if result['state'] != 'running':
+                return result
+            time.sleep(.01)
+        self.fail('background job timed out')
+
+    def test_saved_chats_cover_unexecuted_and_job_history_and_resume_without_reexecution(self):
+        pending = self.plan('파이썬 수업 준비해줘')
+        plan = self.plan('1번 Python 설치')
+        job = self.execute(plan)
+        self.finish(job)
+        detail = self.client.get('/api/jobs/' + job).json()
+        saved = next(c for c in detail['conversations'] if c['conversation_id'] == plan['conversation_id'])
+        self.assertEqual(saved['messages'][:-1], plan['messages'])
+        self.assertIn('설치를 시작했습니다', saved['messages'][-1]['content'])
+        self.assertEqual(saved['lab_id'], 'demo')
+        self.assertEqual(saved['job_id'], job)
+        self.assertEqual(saved['status'], 'answer')
+        self.assertNotIn('plan_id', saved)
+        summaries = self.client.get('/api/conversations?lab_id=demo').json()
+        self.assertEqual({c['conversation_id'] for c in summaries}, {pending['conversation_id'], plan['conversation_id']})
+        self.assertTrue(all('messages' not in c for c in summaries))
+        self.assertEqual(self.client.get('/api/conversations?lab_id=other').json(), [])
+        self.service.interpreter.interpret = Mock(return_value=AIResult(**{**parsed(), 'status':'answer', 'question':'작업 기록을 함께 확인합니다.', 'seats':[], 'profile':''}))
+        followup = self.plan('지금 어디까지 됐나요?', conversation_id=saved['conversation_id'], version=saved['version'], job_id=job)
+        self.assertEqual(len(followup['messages']), len(saved['messages']) + 2)
+        self.assertEqual(followup['messages'][0]['content'], '1번 Python 설치')
+        self.assertEqual(len(self.client.get('/api/jobs').json()), 1)
+        # A separate Store instance reads the same committed record, without browser storage.
+        reopened = Store(self.path).conversations(conversation_id=saved['conversation_id'])[0]
+        self.assertEqual(reopened['messages'], followup['messages'])
+        self.assertEqual(reopened['job_id'], job)
+        self.post('/conversations/turn', {'text':'오래된 탭', 'lab_id':'demo', 'conversation_id':saved['conversation_id'],
+            'version':saved['version'], 'job_id':job}, 409)
+        self.client.get('/api/conversations/' + saved['conversation_id'])
+        self.assertEqual(len(self.client.get('/api/jobs').json()), 1)
+
+    def test_followup_install_keeps_chat_but_moves_context_to_new_job(self):
+        plan = self.plan('1번 Python 설치')
+        first = self.execute(plan)
+        self.finish(first)
+        saved = self.client.get('/api/conversations/' + plan['conversation_id']).json()
+        next_plan = self.plan('2번 Python 설치', conversation_id=saved['conversation_id'], version=saved['version'], job_id=first)
+        second = self.execute(next_plan)
+        self.finish(second)
+        resumed = self.client.get('/api/conversations/' + plan['conversation_id']).json()
+        self.assertEqual(resumed['job_id'], second)
+        self.assertEqual([m['content'] for m in resumed['messages'] if m['role']=='user'], ['1번 Python 설치', '2번 Python 설치'])
+        self.service.interpreter.interpret = Mock(return_value=AIResult(**{**parsed(), 'status':'answer', 'question':'기록을 확인합니다.'}))
+        result = self.plan('이어서 설명해줘', conversation_id=resumed['conversation_id'], version=resumed['version'], job_id=second)
+        self.assertEqual(result['status'], 'answer')
+        self.assertEqual(len(self.client.get('/api/jobs').json()), 2)
+        self.assertEqual(self.client.get('/api/jobs/' + first).json()['conversations'][0]['conversation_id'], plan['conversation_id'])
+
+    def test_discard_plan_invalidates_old_tabs_without_touching_other_conversations(self):
+        plan = self.plan('1번 Python 설치')
+        other = self.plan('2번 Python 설치')
+        ref = self.ref(plan)
+        self.post('/plans/confirm', ref)
+        self.post('/plans/discard', {**ref, 'version': ref['version'] + 1}, 409)
+        self.assertEqual(self.client.post('/api/plans/discard', json=ref).status_code, 403)
+        self.assertEqual(self.post('/plans/discard', ref)['status'], 'superseded')
+        self.assertEqual(self.post('/plans/discard', ref)['status'], 'superseded')
+        self.post('/plans/confirm', ref, 409)
+        self.post('/jobs', ref, 409)
+        restored = self.client.get('/api/conversations/' + plan['conversation_id']).json()
+        self.assertEqual(restored['status'], 'answer')
+        self.assertEqual(restored['version'], plan['version'] + 1)
+        self.assertNotIn('plan_id', restored)
+        self.assertNotIn('plan', restored)
+        self.post('/conversations/turn', {'text':'1번', 'conversation_id':plan['conversation_id'], 'version':plan['version']}, 409)
+        self.post('/plans/confirm', self.ref(other))
+
+    def test_discard_executed_or_superseded_plan_preserves_current_work(self):
+        plan = self.plan('1번 Python 설치')
+        with patch.object(self.service.pool, 'submit'):
+            job = self.execute(plan)
+        self.assertEqual(self.post('/plans/discard', self.ref(plan))['status'], 'executed')
+        self.assertEqual(self.client.get('/api/jobs/' + job).json()['state'], 'running')
+        with self.service.store.connect() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM locks WHERE job_id=?', (job,)).fetchone()[0], 1)
+        pending = self.plan('2번 Python 설치')
+        newer = self.plan('3번 Python 설치', conversation_id=pending['conversation_id'], version=pending['version'])
+        self.post('/plans/discard', self.ref(pending))
+        self.post('/plans/confirm', self.ref(newer))
+
+    def test_failed_turn_is_retryable_and_never_leaks_exception_or_stale_plan(self):
+        original = self.service.interpreter
+        for failure in ('snapshot', 'provider'):
+            with self.subTest(failure=failure):
+                first = self.plan('Python 설치')
+                target = patch.object(self.settings, 'fingerprint', side_effect=ValueError('private-config')) if failure == 'snapshot' else patch.object(
+                    original, 'interpret', side_effect=RuntimeError('private-provider'))
+                with target:
+                    failed = self.plan('1번', conversation_id=first['conversation_id'], version=first['version'])
+                self.assertEqual(failed['status'], 'ai_error')
+                self.assertEqual(failed['error_code'], 'request_failed')
+                self.assertNotIn('private-', json.dumps(failed))
+                self.assertNotIn('plan_id', failed)
+                restored = self.client.get('/api/conversations/' + first['conversation_id']).json()
+                self.assertEqual(restored, failed)
+                retried = self.plan('1번', conversation_id=failed['conversation_id'], version=failed['version'])
+                self.assertEqual(retried['status'], 'ready')
+                with self.service.store.connect() as db:
+                    row = db.execute('SELECT messages,response FROM conversations WHERE id=?', (first['conversation_id'],)).fetchone()
+                self.assertNotIn('messages', json.loads(row['response']))
+                self.assertEqual(json.loads(row['messages']), retried['messages'])
+                self.assertEqual(self.client.get('/api/conversations/' + first['conversation_id']).json(), retried)
+
+    def test_restart_finishes_interrupted_first_and_followup_turns_without_old_plan(self):
+        for previous in ({}, {'ai':'mock', 'job_id':'retained-job', 'plan_id':'stale', 'plan':{'unsafe':'stale'}}):
+            identifier = uuid.uuid4().hex
+            with self.service.store.connect(write=True) as db:
+                db.execute('INSERT INTO conversations VALUES(?,?,?,?,?,?)', (identifier, 'demo', 1,
+                    dump([{'role':'user','content':'Python 설치'}]), 'interpreting', dump(previous)))
+            self.service.store.recover()
+            restored = self.client.get('/api/conversations/' + identifier).json()
+            self.assertEqual(restored['status'], 'ai_error')
+            self.assertEqual(restored['error_code'], 'server_interrupted')
+            self.assertEqual(restored['messages'][-1]['content'], restored['question'])
+            self.assertNotIn('plan_id', restored)
+            self.assertNotIn('plan', restored)
+            self.assertEqual(restored.get('job_id'), previous.get('job_id'))
+            if not previous:
+                self.assertEqual(self.plan('1번', conversation_id=identifier, version=1)['status'], 'ready')
+
+    def test_existing_database_gets_event_index_without_changing_history(self):
+        job = self.execute(self.plan('1번 Python 설치'))
+        self.finish(job)
+        before = self.service.store.history()
+        with self.service.store.connect(write=True) as db:
+            db.execute('DROP INDEX events_job')
+        reopened = Store(self.path)
+        self.assertEqual(reopened.history(), before)
+        with reopened.connect() as db:
+            query = db.execute('EXPLAIN QUERY PLAN SELECT * FROM events WHERE job_id=? ORDER BY id', (job,)).fetchall()
+        self.assertTrue(any('USING INDEX events_job' in row['detail'] for row in query))
+
+    def test_paraphrases_and_exclusion(self):
+        cases = [('1번부터 4번 PC에 Python 설치해 줘', [1,2,3,4]),
+                 ('1~4번 파이썬 준비해줘', [1,2,3,4]), ('1-4번에 파이썬 깔아줘', [1,2,3,4]),
+                 ('1, 2, 3, 4번 컴퓨터 파이썬 설치', [1,2,3,4]),
+                 ('1~4번 중 2번 빼고 파이썬 설치', [1,3,4]), ('전체 PC에 파이썬 설치', [1,2,3,4])]
+        for text, seats in cases:
+            with self.subTest(text=text):
+                plan = self.plan(text)
+                self.assertEqual(plan['status'], 'ready')
+                self.assertEqual([d['seat'] for d in plan['plan']['devices']], seats)
+
+    def test_clarification_retains_context_and_reloads(self):
+        first = self.plan('파이썬 수업 준비해줘')
+        self.assertEqual(first['status'], 'clarify')
+        loaded = self.client.get('/api/conversations/' + first['conversation_id']).json()
+        self.assertEqual(loaded['messages'][0]['content'], '파이썬 수업 준비해줘')
+        second = self.plan('1~4번', conversation_id=first['conversation_id'], version=first['version'])
+        self.assertEqual(second['status'], 'ready')
+        self.assertEqual(len(second['messages']), 4)
+
+    def test_missing_lab_unknown_seat_and_unsupported(self):
+        self.assertEqual(self.post('/conversations/turn', {'text': '전체 PC에 Python 설치'})['status'], 'clarify')
+        self.assertEqual(self.plan('1~5번 파이썬 설치')['status'], 'clarify')
+        self.assertEqual(self.plan('1번 Python Git 설치')['status'], 'unsupported')
+        self.assertEqual(self.plan('저쪽 컴퓨터에 설치해줘')['status'], 'clarify')
+
+    def test_strict_ai_result_and_no_silent_subset(self):
+        for changes, state in [({'seats': [True]}, 'ai_error'), ({'seats': ['1']}, 'ai_error'),
+                               ({'seats': [1, 99]}, 'clarify'), ({'profile': 'shell'}, 'unsupported'),
+                               ({'version': '3.12.10'}, 'clarify'), ({'scope': 'machine'}, 'clarify'),
+                               ({'command': 'whoami'}, 'ai_error')]:
+            raw = parsed(); raw.update(changes)
+            self.service.interpreter = Mock(interpret=Mock(return_value=raw))
+            self.assertEqual(self.plan()['status'], state)
+
+    def test_ai_failure_is_not_mock_success(self):
+        self.service.interpreter = Mock(interpret=Mock(side_effect=AIError('provider secret response')))
+        result = self.plan()
+        self.assertEqual(result['status'], 'ai_error')
+        self.assertNotIn('plan_id', result)
+        self.assertNotIn('secret', json.dumps(result))
+
+    def test_lost_job_response_confirmation_recovers_same_job_after_configuration_changes(self):
+        plan = self.plan('1번 Python 설치')
+        job = self.execute(plan)
+        self.finish(job)
+        self.post('/profile', {'version':'3.14.8', 'scope':'machine'})
+        recovered = self.post('/plans/confirm', self.ref(plan))
+        self.assertEqual(recovered['status'], 'executed')
+        self.assertEqual(recovered['job_id'], job)
+        self.assertEqual(self.post('/jobs', self.ref(plan))['job_id'], job)
+        self.post('/plans/confirm', {**self.ref(plan), 'version':plan['plan_version']+1}, 409)
+        with self.service.store.connect() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM jobs').fetchone()[0], 1)
+            self.assertEqual(db.execute('SELECT state FROM plans WHERE id=?', (plan['plan_id'],)).fetchone()[0], 'executed')
+
+    def test_confirmation_version_and_client_override(self):
+        plan = self.plan()
+        ref = self.ref(plan)
+        self.post('/jobs', ref, 409)
+        self.post('/plans/confirm', {**ref, 'approved': True}, 422)
+        self.post('/plans/confirm', {**ref, 'version': ref['version'] + 1}, 409)
+        self.post('/plans/confirm', ref)
+        self.post('/jobs', {**ref, 'seats': [1]}, 422)
+
+    def test_mock_flow_history_events_and_statistics(self):
+        self.service.executor = MockExecutor({2: 'connection_failed', 3: 'verification_failed', 4: 'mock_reused'})
+        job = self.execute(self.plan())
+        result = self.finish(job)
+        self.assertEqual([r['status'] for r in result['results']], ['mock_installed', 'connection_failed', 'verification_failed', 'mock_reused'])
+        self.assertEqual(result['summary']['real_success'], 0)
+        self.assertEqual(result['summary']['mock_success'], 2)
+        self.assertEqual(result['summary']['completed'], 4)
+        self.assertGreaterEqual(len(result['events']), 20)
+        self.assertEqual(self.client.get('/api/jobs').json()[0]['id'], job)
+
+    def test_concurrent_duplicate_and_overlapping_plan(self):
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        original = self.service.executor.run
+        def slow(*args):
+            gate.wait(3)
+            return original(*args)
+        self.service.executor.run = Mock(side_effect=slow)
+        plan = self.plan('1번 Python 설치')
+        ref = self.ref(plan)
+        self.post('/plans/confirm', ref)
+        with ThreadPoolExecutor(8) as pool:
+            responses = list(pool.map(lambda _: self.post('/jobs', ref), range(8)))
+        self.assertEqual(len({r['job_id'] for r in responses}), 1)
+        self.assertEqual(sum(r['created'] for r in responses), 1)
+        other = self.plan('1번 Python 설치')
+        self.post('/plans/confirm', self.ref(other))
+        self.post('/jobs', self.ref(other), 409)
+        gate.set()
+        self.finish(responses[0]['job_id'])
+        self.assertEqual(self.service.executor.run.call_count, 1)
+
+    def test_at_most_four_workers_and_all_device_locks_are_released(self):
+        devices = [Device(seat=seat, device_uuid=str(uuid.uuid4()), host=f'192.0.2.{seat}') for seat in range(5, 9)]
+        self.service.store.register('demo', devices)
+        gate, full = threading.Event(), threading.Event()
+        guard = threading.Lock()
+        active = peak = 0
+        def blocked(device, profile, emit):
+            nonlocal active, peak
+            with guard:
+                active += 1
+                peak = max(active, peak)
+                if active == 4:
+                    full.set()
+            try:
+                if not gate.wait(3):
+                    raise TimeoutError('test gate')
+                return {'status': 'mock_installed'}
+            finally:
+                with guard:
+                    active -= 1
+        self.service.executor.run = blocked
+        try:
+            job = self.execute(self.plan('1~8번 Python 설치'))
+            self.assertTrue(full.wait(2))
+            with self.service.store.connect() as db:
+                self.assertEqual(db.execute('SELECT COUNT(*) FROM locks').fetchone()[0], 8)
+            self.assertEqual(peak, 4)
+        finally:
+            gate.set()
+        result = self.finish(job)
+        self.assertEqual(result['summary']['mock_success'], 8)
+        self.assertEqual(peak, 4)
+        with self.service.store.connect() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM locks').fetchone()[0], 0)
+
+    def test_profile_changes_invalidate_confirmation(self):
+        plan = self.plan()
+        self.post('/plans/confirm', self.ref(plan))
+        self.post('/profile', {'version': '3.14.7', 'scope': 'machine'})
+        self.post('/jobs', self.ref(plan), 409)
+
+    def test_all_seats_plan_invalidated_when_registry_grows(self):
+        plan = self.plan('전체 PC에 파이썬 설치')
+        self.post('/plans/confirm', self.ref(plan))
+        device = Device(seat=5, device_uuid=str(uuid.uuid4()), host='192.168.50.15')
+        self.post('/labs/demo/devices', {'devices': [device.model_dump()]})
+        self.post('/jobs', self.ref(plan), 409)
+
+    def test_conflicting_all_seats_flag_requests_clarification(self):
+        value = parsed(); value.update(seats=[1,3,4], all_seats=True)
+        self.service.interpreter = Mock(interpret=Mock(return_value=value))
+        self.assertEqual(self.plan()['status'], 'clarify')
+
+    def test_completed_and_pending_records_survive_new_server(self):
+        dbpath = Path(self.tmp.name) / 'restart.sqlite3'
+        first_app = create_app(dbpath, self.settings)
+        with TestClient(first_app, base_url='http://127.0.0.1') as first:
+            token = first.get('/api/catalog').json()['token']
+            headers = {'X-InstallONE-Token': token}
+            response = first.post('/api/conversations/turn', json={'text':'1번 Python 설치', 'lab_id':'demo'}, headers=headers).json()
+            ref = self.ref(response)
+            first.post('/api/plans/confirm', json=ref, headers=headers)
+            with patch.object(first_app.state.service.pool, 'submit'):
+                job = first.post('/api/jobs', json=ref, headers=headers).json()['job_id']
+        with TestClient(create_app(dbpath, self.settings), base_url='http://127.0.0.1') as second:
+            result = second.get('/api/jobs/' + job).json()
+            self.assertEqual(result['state'], 'needs_review')
+            self.assertEqual(result['results'][0]['status'], 'needs_review')
+            self.assertEqual(len(result['events']), 2)
+            resumed = second.get('/api/conversations/' + response['conversation_id']).json()
+            self.assertEqual(resumed['messages'][:len(response['messages'])], response['messages'])
+            self.assertEqual(resumed['job_id'], job)
+            self.assertNotIn('plan_id', resumed)
+
+    def test_device_changes_invalidate_confirmation(self):
+        plan = self.plan()
+        self.post('/plans/confirm', self.ref(plan))
+        d = Device(seat=1, device_uuid=str(uuid.uuid4()), host='192.168.50.11')
+        self.post('/labs/demo/devices', {'devices': [d.model_dump()]})
+        self.post('/jobs', self.ref(plan), 409)
+
+    def test_new_turn_supersedes_old_plan(self):
+        plan = self.plan()
+        self.post('/plans/confirm', self.ref(plan))
+        self.plan('1번만 파이썬 설치', conversation_id=plan['conversation_id'], version=plan['version'])
+        self.post('/jobs', self.ref(plan), 409)
+        self.post('/conversations/turn', {'text': '2번', 'conversation_id': plan['conversation_id'], 'version': plan['version']}, 409)
+
+    def test_explanation_is_not_installation_and_keeps_full_dialogue(self):
+        plan = self.plan('1번 Python 설치')
+        answer = {**parsed(), 'status':'answer', 'question':'현재 설정은 관리 계정용입니다. 학생 계정 사용은 따로 확인해야 해요.'}
+        self.service.interpreter = Mock(interpret=Mock(return_value=answer))
+        text = '잠깐만요, 그럼 학생들이 로그인해도 바로 쓰는 거예요? 아직 설치는 하지 마세요'
+        response = self.plan(text, conversation_id=plan['conversation_id'], version=plan['version'])
+        self.assertEqual(response['status'], 'answer')
+        self.assertNotIn('plan_id', response)
+        self.assertEqual(self.client.get('/api/jobs').json(), [])
+        messages, context = self.service.interpreter.interpret.call_args.args
+        self.assertEqual([m for m in messages if m['role'] == 'user'][-1], {'role':'user','content':text})
+        self.assertEqual(messages[0]['content'], '1번 Python 설치')
+        self.assertEqual(context['previous_selection']['profile'], 'python-lab')
+        self.post('/plans/confirm', self.ref(plan), 409)
+
+    def test_job_help_uses_minimal_fresh_evidence_without_executing(self):
+        self.service.executor = MockExecutor({2:'needs_review'})
+        job = self.execute(self.plan())
+        outcome = self.finish(job)
+        second = outcome['results'][1]
+        with self.service.store.connect(write=True) as db:
+            db.execute('UPDATE results SET detail=? WHERE job_id=? AND seat=2',
+                       (dump({'reason':'permission_failed','message':'private-log-value','host':'private-host-value','key':'private-key-value'}), job))
+            self.service.store.event(db, job, second['device_id'], 'private-stage-value', 'private-event-value')
+        self.service.interpreter = Mock(interpret=Mock(return_value={**parsed(), 'status':'answer','question':'2번 PC의 상태를 먼저 확인해 주세요.'}))
+        first = self.plan('아까 하나만 안 됐잖아. 왜 그래?', job_id=job)
+        context = self.service.interpreter.interpret.call_args.args[1]['job']
+        self.assertEqual(context['results'][1]['reason'], 'permission_failed')
+        self.assertEqual(context['results'][1]['status'], 'needs_review')
+        self.assertTrue(context['results'][1]['locked'])
+        encoded = json.dumps(context)
+        self.assertNotIn('private-', encoded)
+        self.assertNotIn('device_id', encoded)
+        self.assertNotIn(outcome['plan']['devices'][0]['host'], encoded)
+        self.assertEqual(len(self.client.get('/api/jobs').json()), 1)
+        self.assertNotIn('plan_id', first)
+        self.post(f'/jobs/{job}/devices/{second["device_id"]}/reconcile', {})
+        self.finish(job)
+        next_turn = self.plan('그럼 지금은?', conversation_id=first['conversation_id'], version=first['version'])
+        self.assertEqual(next_turn['job_id'], job)
+        self.assertEqual(self.service.interpreter.interpret.call_args.args[1]['job']['results'][1]['status'], 'not_installed')
+        self.assertEqual(len(self.client.get('/api/jobs').json()), 1)
+
+    def test_other_lab_job_and_context_switch_rejected(self):
+        job = self.execute(self.plan('1번 Python 설치'))
+        self.finish(job)
+        other = self.execute(self.plan('2번 Python 설치'))
+        self.finish(other)
+        lab = self.post('/labs', {'name':'다른 실습실'})['id']
+        interpreter = Mock(interpret=Mock(return_value={**parsed(), 'status':'answer','question':'결과를 확인했습니다.'}))
+        self.service.interpreter = interpreter
+        self.post('/conversations/turn', {'text':'왜 안 돼?', 'lab_id':lab, 'job_id':job}, 400)
+        interpreter.interpret.assert_not_called()
+        first = self.plan('이 결과 설명해 줘', job_id=job)
+        self.plan('이어서 설명해 줘', job_id=job, conversation_id=first['conversation_id'], version=first['version'])
+        self.post('/conversations/turn', {'text':'다른 거', 'lab_id':'demo', 'job_id':other,
+                  'conversation_id':first['conversation_id'], 'version':first['version'] + 1}, 409)
+
+    def test_ai_cannot_plan_reinstall_for_locked_job_seats(self):
+        self.service.executor = MockExecutor({2:'needs_review'})
+        job = self.execute(self.plan('2번 Python 설치'))
+        self.finish(job)
+        self.service.interpreter = Mock(interpret=Mock(return_value={**parsed(), 'seats':[2]}))
+        result = self.plan('그냥 또 깔아 줘', job_id=job)
+        self.assertEqual(result['status'], 'answer')
+        self.assertNotIn('plan_id', result)
+        self.assertEqual(len(self.client.get('/api/jobs').json()), 1)
+
+    def test_bulk_registration_is_atomic_and_identity_unique(self):
+        lab = self.post('/labs', {'name': '실습실 A'})['id']
+        a = Device(seat=8, device_uuid=str(uuid.uuid4()), host='192.168.50.18').model_dump()
+        b = {**a, 'seat': 9}
+        self.post(f'/labs/{lab}/devices', {'devices': [a,b]}, 409)
+        self.assertFalse(any(d['lab_id'] == lab for d in self.client.get('/api/catalog').json()['devices']))
+        self.post(f'/labs/{lab}/devices', {'devices': [a]})
+        self.post('/labs/demo/devices', {'devices': [{**a, 'seat': 99, 'host': '192.168.50.19'}]}, 409)
+
+    def test_pending_restart_keeps_locks_until_reconciliation(self):
+        with patch.object(self.service.pool, 'submit'):
+            job = self.execute(self.plan('1번 Python 설치'))
+        self.service.store.recover()
+        result = self.client.get('/api/jobs/' + job).json()
+        self.assertEqual(result['results'][0]['status'], 'needs_review')
+        device = result['results'][0]['device_id']
+        self.post(f'/devices/{device}/remove', {}, 409)
+        other = self.plan('1번 Python 설치')
+        self.post('/plans/confirm', self.ref(other))
+        self.post('/jobs', self.ref(other), 409)
+        self.post(f'/jobs/{job}/devices/{device}/reconcile', {})
+        self.assertEqual(self.finish(job)['results'][0]['status'], 'not_installed')
+        self.post('/jobs', self.ref(other))
+
+    def test_static_files_reject_unc_before_filesystem_resolution(self):
+        folder = Path(self.tmp.name) / 'assets'
+        folder.mkdir()
+        (folder / 'ok.txt').write_text('public asset', encoding='utf-8')
+        self.app.mount('/audit-assets', StaticFiles(directory=folder))
+        original = os.path.realpath
+        def local_path(path, *args, **kwargs):
+            self.assertFalse(str(path).startswith((chr(92)*2, '//')), 'UNC must be rejected before filesystem I/O')
+            return original(path, *args, **kwargs)
+        with patch('starlette.staticfiles.os.path.realpath', side_effect=local_path):
+            self.assertEqual(self.client.get('/audit-assets/ok.txt').text, 'public asset')
+            for path in ('%5C%5Caudit.invalid%5Cshare%5Cx', '%5C%5C%3F%5CUNC%5Caudit.invalid%5Cshare%5Cx'):
+                self.assertEqual(self.client.get('/audit-assets/' + path).status_code, 404)
+
+    def test_history_summary_preserves_totals_and_legacy_details_with_bounded_queries(self):
+        for seat in range(1,5):
+            job = self.execute(self.plan(f'{seat}번 Python 설치'))
+            self.finish(job)
+        legacy = self.client.get('/api/jobs').json()
+        summary = self.client.get('/api/jobs?summary=true').json()
+        self.assertEqual([j['id'] for j in legacy], [j['id'] for j in summary])
+        for full, brief in zip(legacy, summary):
+            self.assertEqual(full['summary'], brief['summary'])
+            self.assertEqual(full['plan']['profile'], brief['plan']['profile'])
+            self.assertNotIn('results', brief)
+            self.assertNotIn('events', brief)
+            self.assertNotIn('devices', brief['plan'])
+        statements = []
+        original = self.service.store.connect
+        from contextlib import contextmanager
+        @contextmanager
+        def traced(write=False):
+            with original(write) as db:
+                db.set_trace_callback(statements.append)
+                yield db
+        with patch.object(self.service.store, 'connect', traced):
+            self.service.store.history()
+        queries = [q for q in statements if q.lstrip().upper().startswith(('SELECT','WITH'))]
+        self.assertEqual(len(queries), 4)
+
+    def test_history_preserves_pending_jobs_and_limits_finished_per_lab(self):
+        self.service.executor = MockExecutor({1: 'needs_review'})
+        pending = self.execute(self.plan('1번 Python 설치'))
+        self.assertEqual(self.finish(pending)['state'], 'needs_review')
+        with patch.object(self.service.pool, 'submit'):
+            running = self.execute(self.plan('2번 Python 설치'))
+        snapshot = self.service.store.job(pending)['plan']
+        with self.service.store.connect(write=True) as db:
+            for lab in ('demo', 'other-lab'):
+                for n in range(51):
+                    identifier = f'history-{lab}-{n}'
+                    created = f'2099-01-01T00:00:{n:02d}+00:00'
+                    db.execute('INSERT INTO plans VALUES(?,?,?,?,?,?)',
+                               (identifier, 'history-fixture', 1, dump({**snapshot, 'lab_id':lab}), 'executed', created))
+                    db.execute('INSERT INTO jobs VALUES(?,?,?,?,?)', (identifier, identifier, 'mock', 'finished', created))
+        jobs = self.client.get('/api/jobs').json()
+        ids = {j['id'] for j in jobs}
+        self.assertIn(pending, ids)
+        self.assertIn(running, ids)
+        for lab in ('demo', 'other-lab'):
+            self.assertEqual(sum(j['state']=='finished' and j['plan']['lab_id']==lab for j in jobs), 50)
+            self.assertNotIn(f'history-{lab}-0', ids)
+            self.assertIn(f'history-{lab}-50', ids)
+        device = self.service.store.job(pending)['results'][0]['device_id']
+        self.post(f'/jobs/{pending}/devices/{device}/reconcile', {})
+        self.assertEqual(self.finish(pending)['state'], 'finished')
+        with self.service.store.connect() as db:
+            self.assertIsNone(db.execute('SELECT 1 FROM locks WHERE device_id=?', (device,)).fetchone())
+
+    def test_unrelated_credentials_do_not_block_saved_job_recovery(self):
+        key, hosts = Path(self.tmp.name)/'key', Path(self.tmp.name)/'known_hosts'
+        key.touch(); hosts.touch()
+        credentials = {'lab': {'user':'audit', 'identity_file':str(key), 'known_hosts':str(hosts)}}
+        self.settings.executor = 'ssh'
+        self.settings.credentials = lambda: credentials
+        data = {k:self.catalog['devices'][0][k] for k in Device.model_fields}
+        data['approved_test_vm'] = True
+        self.service.store.register('demo', [Device(**data)])
+        self.service.executor = MockExecutor({1:'needs_review'})
+        plan = self.plan('1번 Python 설치')
+        job = self.execute(plan)
+        result = self.finish(job)
+        device = result['results'][0]['device_id']
+        self.assertEqual(set(plan['plan']['configuration']), {device})
+        credentials['another-pc'] = {**credentials['lab'], 'user':'another'}
+        payload = dict(status='verified', device_uuid=data['device_uuid'], version='3.14.7', example='42',
+                       pip='26.2.1', scope='remote_user', student_verified=False)
+        runner = Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(payload), ''))
+        self.service.executor = SSHExecutor(self.settings, runner=runner)
+        self.post(f'/jobs/{job}/devices/{device}/reconcile', {})
+        result = self.finish(job)
+        self.assertEqual(result['results'][0]['status'], 'verified_after_review')
+        self.assertEqual(runner.call_count, 1)
+        with self.service.store.connect() as db:
+            self.assertIsNone(db.execute('SELECT 1 FROM locks WHERE device_id=?', (device,)).fetchone())
+
+    def prepare_remote_fixture(self):
+        key, hosts = Path(self.tmp.name)/'key', Path(self.tmp.name)/'hosts'
+        key.touch(); hosts.touch()
+        self.settings.executor = 'ssh'
+        self.settings.credentials = lambda: {'lab': dict(user='audit', identity_file=str(key), known_hosts=str(hosts))}
+        data = {k: self.catalog['devices'][0][k] for k in Device.model_fields}
+        data['approved_test_vm'] = True
+        self.service.store.register('demo', [Device(**data)])
+        return data
+
+    def test_install_phase_reuse_scope_reaches_db_api_and_releases_lock(self):
+        device = self.prepare_remote_fixture()
+        with self.service.store.connect(write=True) as db:
+            profile = json.loads(db.execute("SELECT data FROM profiles WHERE id='winget:Git.Git'").fetchone()[0])
+            profile['catalog_mode'] = 'ssh'
+            db.execute("UPDATE profiles SET data=? WHERE id='winget:Git.Git'", (dump(profile),))
+        for remote_status in ('verified', 'reused', 'installed'):
+            for scope_verified in (False, True, None):
+                with self.subTest(status=remote_status, scope_verified=scope_verified):
+                    payload = dict(status=remote_status, device_uuid=device['device_uuid'], package_id=profile['package_id'],
+                                   version=profile['version'], scope='machine', verification='package_inventory', student_verified=False)
+                    if scope_verified is not None:
+                        payload['scope_verified'] = scope_verified
+                    stages = ('ready',) if remote_status == 'verified' else ('ready', 'missing')
+                    responses = [dict(status=s, device_uuid=device['device_uuid']) for s in stages] + [payload]
+                    runner = Mock(side_effect=[subprocess.CompletedProcess([], 0, json.dumps(r), '') for r in responses])
+                    self.service.executor = SSHExecutor(self.settings, runner=runner)
+                    result = self.finish(self.execute(self.plan('1번 Git 설치')))
+                    expected = ('reused' if remote_status == 'verified' else remote_status) if scope_verified is True else 'verification_failed'
+                    self.assertEqual(result['results'][0]['status'], expected)
+                    self.assertEqual(result['summary']['real_success'], int(scope_verified is True))
+                    self.assertEqual(result['state'], 'finished')
+                    self.assertEqual(runner.call_count, len(responses))
+                    with self.service.store.connect() as db:
+                        self.assertIsNone(db.execute('SELECT 1 FROM locks').fetchone())
+                        self.assertEqual(db.execute('SELECT status FROM results WHERE job_id=?', (result['id'],)).fetchone()[0], expected)
+                        if scope_verified is not True:
+                            self.assertEqual(self.service.job_context(db, result['id'], 'demo')['results'][0]['reason'], 'scope_unverified')
+
+    def test_reboot_required_is_not_failed_or_success_and_retains_lock(self):
+        device = self.prepare_remote_fixture()
+        responses = [dict(status=s, device_uuid=device['device_uuid']) for s in ('ready', 'missing', 'reboot_required')]
+        responses[-1]['installer_exit_code'] = 3010
+        runner = Mock(side_effect=[subprocess.CompletedProcess([], 0, json.dumps(r), '') for r in responses])
+        self.service.executor = SSHExecutor(self.settings, runner=runner)
+        result = self.finish(self.execute(self.plan('1번 Python 설치')))
+        self.assertEqual(result['state'], 'needs_review')
+        self.assertEqual(result['summary']['real_success'], 0)
+        self.assertEqual(result['results'][0]['detail']['reason'], 'reboot_required')
+        self.assertEqual(result['results'][0]['detail']['installer_exit_code'], 3010)
+        self.assertIn('자동 재부팅하지 않습니다', result['results'][0]['detail']['message'])
+        with self.service.store.connect() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM locks WHERE job_id=?', (result['id'],)).fetchone()[0], 1)
+
+    def test_guard_origin_host_peer_token_and_validation(self):
+        self.assertEqual(self.client.post('/api/labs', json={'name': 'x'}).status_code, 403)
+        self.assertEqual(self.client.post('/api/labs', json={'name': 'x'}, headers={**self.headers, 'Origin': 'https://evil.example'}).status_code, 403)
+        self.assertEqual(self.client.get('/api/catalog', headers={'Host': 'evil.example'}).status_code, 403)
+        self.post('/labs/demo/devices', {'devices': [{'seat': True}]}, 422)
+        remote = TestClient(self.app, base_url='http://127.0.0.1', client=('192.168.1.2', 9000))
+        self.assertEqual(remote.get('/api/catalog').status_code, 403)
+
+    def test_second_server_cannot_recover_live_jobs(self):
+        second = create_app(self.path, self.settings)
+        with self.assertRaises(RuntimeError):
+            with TestClient(second, base_url='http://127.0.0.1'):
+                pass
+
+    def test_readiness_is_explicitly_mock_and_no_credentials_exposed(self):
+        device = self.catalog['devices'][0]['id']
+        result = self.post(f'/devices/{device}/readiness', {})
+        self.assertEqual(result['status'], 'mock_ready')
+        self.assertEqual(result['mode'], 'mock')
+        response = self.client.get('/api/catalog').text
+        self.assertNotIn('identity_file', response)
+        self.assertNotIn('HAIGPT_API_KEY', response)
+
+
+class ProviderTests(unittest.TestCase):
+    def test_haigpt_contract_with_mock_transport(self):
+        settings = Settings(ai='haigpt')
+        settings.secrets = lambda: {'HAIGPT_API_KEY': 'test-only-key', 'HAIGPT_MODEL': 'gpt-6-luna'}
+        def handler(request):
+            self.assertEqual(str(request.url), 'https://factchat-cloud.mindlogic.ai/v1/gateway/chat/completions/')
+            payload = json.loads(request.content)
+            self.assertEqual(payload['messages'][-1]['content'], '1-4번에 파이썬 깔아줘')
+            self.assertEqual(payload['model'], 'gpt-6-luna')
+            return httpx.Response(200, json={'choices': [{'finish_reason': 'stop', 'message': {'content': json.dumps(parsed())}}]})
+        result = Interpreter(settings, httpx.MockTransport(handler)).interpret([{'role':'user','content':'1-4번에 파이썬 깔아줘'}], {'seats':[1,2,3,4]})
+        self.assertEqual(result.seats, [1,2,3,4])
+
+    def test_failure_redirect_and_malformed_responses(self):
+        settings = Settings(ai='haigpt')
+        settings.secrets = lambda: {'HAIGPT_API_KEY': 'test-secret', 'HAIGPT_MODEL': 'gpt-6-luna'}
+        for code in (302, 401, 403, 429, 500):
+            provider = Interpreter(settings, httpx.MockTransport(lambda req: httpx.Response(code, text='test-secret')))
+            with self.assertRaises(AIError) as error:
+                provider.interpret([], {})
+            self.assertNotIn('test-secret', str(error.exception))
+        with self.assertRaises(ValueError):
+            strict_json('{"seats":[],"seats":[1]}')
+
+    def test_provider_never_returns_echoed_secret(self):
+        settings = Settings(ai='haigpt')
+        settings.secrets = lambda: {'HAIGPT_API_KEY':'sensitive-test-key', 'HAIGPT_MODEL':'gpt-6-luna'}
+        value = parsed(); value['question'] = 'sensitive-test-key'
+        response = {'choices':[{'finish_reason':'stop','message':{'content':json.dumps(value)}}]}
+        provider = Interpreter(settings, httpx.MockTransport(lambda req: httpx.Response(200, json=response)))
+        with self.assertRaises(AIError) as error:
+            provider.interpret([], {})
+        self.assertNotIn('sensitive-test-key', str(error.exception))
+
+    def test_profile_version_and_source_constraints(self):
+        for version in ('latest', "3.14.7';whoami", '2.7.18'):
+            with self.assertRaises(ValueError):
+                ProfileEdit(version=version, scope='remote_user')
+        self.assertEqual(profile_data()['version'], '3.14.7')
+        for address in ('127.0.0.1', '0.0.0.0', '8.8.8.8', '169.254.1.2'):
+            with self.assertRaises(ValueError):
+                Device(seat=1, device_uuid=str(uuid.uuid4()), host=address)
+
+
+if __name__ == '__main__':
+    unittest.main()

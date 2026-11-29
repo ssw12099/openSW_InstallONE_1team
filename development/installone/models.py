@@ -1,0 +1,120 @@
+"""Trust-boundary contracts; no client or AI field can contain executable code."""
+import ipaddress
+from typing import Literal
+from uuid import UUID
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+# Development fixtures only; never registered automatically in SSH mode.
+MOCK_PACKAGES = [('Git', 'Git.Git', '2.49.0'), ('Visual Studio Code', 'Microsoft.VisualStudioCode', '1.99.3'),
+                 ('7-Zip', '7zip.7zip', '24.09'), ('VLC media player', 'VideoLAN.VLC', '3.0.21')]
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+
+
+class Device(StrictModel):
+    seat: int = Field(ge=1, le=10000)
+    device_uuid: str
+    host: str
+    port: int = Field(default=22, ge=1, le=65535)
+    credential_id: str = Field(default='lab', pattern=r'^[A-Za-z0-9_-]{1,40}$')
+    approved_test_vm: bool = False
+
+    @field_validator('device_uuid')
+    @classmethod
+    def uuid_value(cls, value):
+        parsed = UUID(value)
+        if parsed.int in (0, 2**128 - 1):
+            raise ValueError('장치 UUID를 확인하세요.')
+        return str(parsed)
+
+    @field_validator('host')
+    @classmethod
+    def host_value(cls, value):
+        address = ipaddress.IPv4Address(value)
+        if not address.is_private or address.is_loopback or address.is_unspecified or address.is_multicast or address.is_link_local:
+            raise ValueError('사설망 대상 VM IPv4 주소만 허용합니다.')
+        return str(address)
+
+
+class ProfileEdit(StrictModel):
+    version: str = Field(pattern=r'^3\.[1-9][0-9]?\.[0-9]{1,2}$')
+    scope: Literal['remote_user', 'machine']
+
+
+def profile_data(edit=None):
+    edit = edit or ProfileEdit(version='3.14.7', scope='remote_user')
+    compact = ''.join(edit.version.split('.')[:2])
+    root = '%LOCALAPPDATA%' if edit.scope == 'remote_user' else '%ProgramFiles%'
+    return dict(id='python-lab', name='Python 실습환경', **edit.model_dump(),
+                source=f'https://www.python.org/ftp/python/{edit.version}/python-{edit.version}-amd64.exe',
+                signature='Valid / Python Software Foundation',
+                target=f'InstallONE\\Python{compact}', executable=f'{root}\\InstallONE\\Python{compact}\\python.exe',
+                reuse='전용 경로의 정확한 버전 + 예제 42 + pip, 진행 중 표시 없음',
+                version_check='platform.python_version()', example='print(sum([20,22]))', expected='42',
+                additional_checks=['python -I -m pip --version', '장치 UUID', '학생 계정 별도 확인'],
+                path_changed=False, student_verified=False)
+
+
+class ProgramInput(StrictModel):
+    name: str = Field(min_length=1, max_length=100)
+    package_id: str = Field(pattern=r'^[A-Za-z0-9][A-Za-z0-9._+-]{1,100}$')
+    version: str = Field(pattern=r'^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$')
+    scope: Literal['remote_user', 'machine']
+    aliases: list[str] = Field(default_factory=list, max_length=10)
+
+    @field_validator('name', 'version')
+    @classmethod
+    def nonempty(cls, value, info):
+        if not value.strip() or (info.field_name == 'version' and value.lower() in ('latest', 'unknown')):
+            raise ValueError('프로그램 이름과 정확한 버전을 입력하세요.')
+        return value.strip()
+
+    @field_validator('aliases')
+    @classmethod
+    def valid_aliases(cls, values):
+        if any(not v.strip() or len(v) > 60 for v in values):
+            raise ValueError('검색 이름은 1~60자입니다.')
+        return [v.strip() for v in values]
+
+
+def winget_profile(body, mode):
+    return dict(**body.model_dump(), id='winget:' + body.package_id, engine='winget',
+                catalog_mode=mode, source='winget', executable='프로그램 기본 설치 경로',
+                reuse='패키지 ID·정확한 버전의 설치 목록 확인 (실행 기능·학생 계정 별도 확인)',
+                verification='package_inventory', student_verified=False)
+
+
+class PackageSearch(StrictModel):
+    device_id: str
+    query: str = Field(min_length=2, max_length=80)
+
+
+class ProgramRequest(StrictModel):
+    name: str = Field(min_length=1, max_length=200)
+    note: str = Field(default='', max_length=1000)
+
+
+class AIResult(StrictModel):
+    status: Literal['ready', 'clarify', 'unsupported', 'answer']
+    seats: list[int] = Field(max_length=200)
+    all_seats: bool
+    profile: str = Field(max_length=120)
+    version: str = Field(max_length=64)
+    scope: str = Field(max_length=30)
+    question: str = Field(max_length=1200)
+    unsupported: list[str] = Field(max_length=20)
+
+
+class Turn(StrictModel):
+    text: str = Field(min_length=1, max_length=1000)
+    lab_id: str | None = None
+    conversation_id: str | None = None
+    job_id: str | None = Field(default=None, max_length=64)
+    version: int = Field(default=0, ge=0)
+
+
+class PlanRef(StrictModel):
+    plan_id: str
+    version: int = Field(ge=1)
