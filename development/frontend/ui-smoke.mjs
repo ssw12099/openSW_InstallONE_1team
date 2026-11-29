@@ -188,6 +188,83 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
     }
     await evaluate('window.fetch=window.auditHistoryFetch');
     regression.safety_status_rendering = true;
+    assert.equal(await evaluate("document.querySelectorAll('nav button').length"),4,'Management stays inside the workspace');
+    await click('PC 연결'); await wait("document.querySelector('input[placeholder=\"예: 공학관 1224호\"]')");
+    await fill('input[placeholder="예: 공학관 1224호"]', '공학관 1224호 UI 검사');
+    await click('실습실 추가'); await wait("document.querySelector('#manual-connection') && document.body.innerText.includes('공학관 1224호 UI 검사')");
+    const createdLab = await evaluate("document.querySelector('#lab').value");
+    await click('실습실 관리');
+    await wait("[...document.querySelectorAll('article.panel')].some(x=>x.querySelector('h2').textContent==='공학관 1224호 UI 검사')");
+    regression.lab_control_spacing = [];
+    for (const width of [1440, 1024, 768, 760, 390, 320]) {
+      await send('Emulation.setDeviceMetricsOverride',{width,height:1050,deviceScaleFactor:1,mobile:width<768});
+      await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+      const spacing = await evaluate(`(()=>{
+        const cards=[...document.querySelectorAll('article.panel')];
+        return cards.map(card=>{
+          const boxes=[...card.querySelectorAll('input,button')].map(el=>el.getBoundingClientRect());
+          return boxes.every((a,i)=>boxes.slice(i+1).every(b=>Math.max(b.left-a.right,a.left-b.right,b.top-a.bottom,a.top-b.bottom)>=8));
+        }).every(Boolean);
+      })()`);
+      await shot('ui-lab-spacing-'+width);
+      assert.ok(spacing, `Lab inputs and buttons need a visible gap at ${width}px`);
+      regression.lab_control_spacing.push(width);
+    }
+    await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1050,deviceScaleFactor:1,mobile:false});
+    await evaluate("document.querySelectorAll('article.panel').forEach(x=>{if(x.querySelector('h2').textContent==='공학관 1224호 UI 검사')x.id='lab-under-test'})");
+    await fill('#lab-under-test input', '공학관 1224호 수정');
+    await evaluate("document.querySelector('#lab-under-test button[type=submit]')?.click() || document.querySelector('#lab-under-test form button').click()");
+    await wait("[...document.querySelectorAll('article.panel h2')].some(x=>x.textContent==='공학관 1224호 수정')");
+    await evaluate("document.querySelectorAll('article.panel').forEach(x=>{if(x.querySelector('h2').textContent==='공학관 1224호 수정')x.id='lab-under-test'})");
+    await evaluate("document.querySelector('#lab-under-test .primary-button').click()");
+    await wait("document.querySelector('#manual-connection') && document.querySelector('#lab').value === " + JSON.stringify(createdLab));
+    await click('실습실 관리'); await wait("document.querySelectorAll('article.panel').length > 0");
+    await evaluate("window.auditConfirm=window.confirm;window.confirm=()=>false;[...document.querySelectorAll('article.panel')].find(x=>x.querySelector('h2').textContent==='공학관 1224호 수정').querySelector('.danger').click()");
+    assert.ok((await (await fetch(accessUrl+'api/catalog')).json()).labs.some(l=>l.id===createdLab), 'Cancel keeps lab');
+    await evaluate("window.confirm=()=>true;[...document.querySelectorAll('article.panel')].find(x=>x.querySelector('h2').textContent==='공학관 1224호 수정').querySelector('.danger').click()");
+    await wait("![...document.querySelectorAll('article.panel h2')].some(x=>x.textContent==='공학관 1224호 수정')");
+    await evaluate('window.confirm=window.auditConfirm');
+    await click('작업 내역');
+    await wait("document.querySelector('#lab optgroup')?.textContent.includes('공학관 1224호 수정 (삭제됨)')");
+    await evaluate(`(()=>{const s=document.querySelector('#lab');s.value=${JSON.stringify(createdLab)};s.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+    await wait("document.body.innerText.includes('삭제한 실습실입니다')");
+    await evaluate('location.reload()');
+    await wait("document.body.innerText.includes('삭제한 실습실입니다')");
+    await click('실습실 관리'); await wait("document.querySelector('article.panel h2')");
+    assert.equal(await evaluate("!!document.querySelector('input[placeholder=\"예: 공학관 1224호\"]')"),false,'Management does not contain creation');
+    await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+    await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+    assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth'), 'Lab management mobile overflow');
+    await shot('ui-lab-management');
+    regression.lab_management = true;
+    const remaining = (await (await fetch(accessUrl+'api/catalog')).json()).labs.length;
+    await evaluate('window.confirm=()=>true');
+    for (let count=remaining; count>0; count--) {
+      await wait("document.querySelector('article.panel .danger:not(:disabled)')");
+      await evaluate("document.querySelector('article.panel .danger').click()");
+      await wait(`document.querySelectorAll('article.panel').length===${count-1}`);
+    }
+    await evaluate('window.confirm=window.auditConfirm');
+    assert.equal((await (await fetch(accessUrl+'api/catalog')).json()).labs.length,0);
+    await click('프로그램 설치');
+    await wait("document.body.innerText.includes('먼저 실습실을 만들어 주세요')");
+    assert.equal(await evaluate("!!document.querySelector('#request')"),false,'No chat dead end without a lab');
+    assert.equal(await evaluate("!!document.querySelector('#lab')"),false,'Empty install page does not show a deleted lab selector');
+    await evaluate('location.reload()');
+    await wait("document.body.innerText.includes('먼저 실습실을 만들어 주세요')");
+    assert.equal(await evaluate("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='실습실 추가').disabled"),true,'Empty names are blocked');
+    await send('Emulation.setDeviceMetricsOverride',{width:320,height:844,deviceScaleFactor:1,mobile:true});
+    await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+    assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth'),'Empty install page mobile overflow');
+    await shot('ui-empty-labs');
+    await fill('input[placeholder="예: 공학관 1224호"]','공학관 1224호 다시 시작');
+    await click('실습실 추가');
+    await wait("document.querySelector('#manual-connection') && document.body.innerText.includes('공학관 1224호 다시 시작')");
+    const recreated = (await (await fetch(accessUrl+'api/catalog')).json()).labs;
+    assert.equal(recreated.length,1,'Create exactly one lab');
+    assert.equal(await evaluate("document.querySelector('#lab').value"),recreated[0].id,'New lab selected for PC registration');
+    await click('프로그램 설치'); await wait("document.querySelector('#request')");
+    regression.empty_labs_recovery = true;
   }
   regression.runtime_errors = errors;
   await fs.writeFile(path.join(outputDir,'ui-regression.json'),JSON.stringify(regression,null,2));

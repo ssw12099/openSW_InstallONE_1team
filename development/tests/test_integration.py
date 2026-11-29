@@ -77,6 +77,47 @@ class APITests(unittest.TestCase):
             time.sleep(.01)
         self.fail('background job timed out')
 
+    def test_lab_rename_and_removal_preserve_history_but_revoke_pending_install(self):
+        finished = self.plan('1번 Python 설치')
+        job = self.execute(finished)
+        self.finish(job)
+        pending = self.plan('2번 Python 설치')
+        self.post('/plans/confirm', self.ref(pending))
+        before = self.service.store.job(job)
+        self.post('/labs/demo/rename', {'name': '  공학관 1224호  '})
+        self.assertEqual(self.service.store.catalog()['labs'], [{'id': 'demo', 'name': '공학관 1224호'}])
+        self.assertEqual(self.service.store.job(job), before)
+        self.post('/labs/demo/rename', {'name': '   '}, 400)
+        self.post('/labs/demo/rename', {'name': 'x' * 81}, 422)
+        self.post('/labs/missing/rename', {'name': 'x'}, 404)
+        devices = self.service.store.catalog()['devices']
+        self.post('/labs/demo/remove', {})
+        catalog = self.service.store.catalog()
+        self.assertEqual(catalog['labs'], [])
+        self.assertEqual(catalog['devices'], [])
+        self.assertEqual(catalog['archived_labs'], [{'id': 'demo', 'name': '공학관 1224호'}])
+        self.assertEqual(self.service.store.job(job), before)
+        self.assertEqual(len(self.client.get('/api/conversations?lab_id=demo').json()), 2)
+        self.post('/jobs', self.ref(pending), 409)
+        self.post('/conversations/turn', {'lab_id': 'demo', 'text': 'Python 설치'}, 400)
+        self.post('/labs/demo/devices', {'devices': [{k: d[k] for k in ('seat','device_uuid','host','port','credential_id','approved_test_vm')} for d in devices]}, 400)
+        self.assertEqual(Store(self.path, demo=True).catalog()['labs'], [], 'Restart must not resurrect deleted demo labs')
+        self.post('/labs/demo/remove', {}, 404)
+
+    def test_lab_removal_is_atomic_and_blocks_locks_and_interpretation(self):
+        store = self.service.store
+        before = store.catalog()
+        device = before['devices'][0]['id']
+        with store.connect(write=True) as db:
+            db.execute('INSERT INTO locks VALUES(?,?)', (device, 'test-unresolved'))
+        self.post('/labs/demo/remove', {}, 409)
+        self.assertEqual(store.catalog(), before)
+        with store.connect(write=True) as db:
+            db.execute('DELETE FROM locks')
+            db.execute('INSERT INTO conversations VALUES(?,?,?,?,?,?)', ('test-inflight','demo',1,'[]','interpreting','{}'))
+        self.post('/labs/demo/remove', {}, 409)
+        self.assertEqual(store.catalog(), before)
+
     def test_saved_chats_cover_unexecuted_and_job_history_and_resume_without_reexecution(self):
         pending = self.plan('파이썬 수업 준비해줘')
         plan = self.plan('1번 Python 설치')

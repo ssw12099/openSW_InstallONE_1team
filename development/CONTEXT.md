@@ -273,3 +273,27 @@ VM 4대는 Hyper-V 조회상 Off, 2세대이며 PC01의 체크포인트 9개와 
 ## First publication CI follow-up (2026-11-29)
 
 First development commit ba37b28 was pushed to integration/fr01. GitHub Actions run 46232175619 failed two PowerShell tests on both Windows runners. AST tests used ParseFile with the system ANSI encoding for BOM-less UTF-8 source; production reads UTF-8 explicitly and distributes Prepare-PC.ps1 with a BOM. Tests now parse explicitly decoded UTF-8, preserving every behavioral assertion, and verify the distributed BOM. All 100 local Python tests pass; hosted follow-up CI must still be checked. No production behavior changed.
+
+
+## 2026-11-29 실습실 관리
+
+실습실 관리 전용 화면에 추가, 이름 변경, 삭제, PC 등록·관리 이동을 구현했다. PC 연결 화면은 선택한 실습실의 등록/수정/해제에 집중한다. 삭제는 단일 SQLite 쓰기 트랜잭션으로 PC 등록과 활성 실습실을 제거하고 이름/ID를 archived_labs에 보존한다. 작업·채팅 기록은 작업 내역의 삭제한 실습실 선택으로 조회하며 재실행/이어서 대화는 막는다. 실행 잠금 또는 AI 해석 중인 실습실은 삭제를 거절하고 대기 계획은 폐기한다. 실제 PC, 설치 프로그램, SSH 키 파일은 삭제하지 않는다. 체험 실습실을 모두 삭제해도 재시작 시 다시 생성하지 않는다.
+
+검증: Python 102개, 프런트엔드 17개, ESLint, Vite 빌드 통과. 첫 UI 검사는 390px에서 메뉴 넘침으로 실패했으며 작은 화면 메뉴 배치를 수정 후 전체 UI 재검사 통과. runtime/ui-run-rnpynl5a 에 추가/수정/PC 관리/삭제 취소·확정/삭제 기록 선택·새로고침/모바일 증거가 있다. 검사 서버·브라우저 종료와 포트 해제 확인. 실제 VM 설치는 수행하지 않았다. 이 변경은 아직 커밋/푸시하지 않았다. 직전 57aa1c4의 GitHub Actions 46232635806은 두 환경 모두 성공했으며 이번 변경의 hosted CI 결과를 대신하지 않는다.
+
+
+### 실습실 추가 위치 및 빈 상태 보완
+
+사용자 요청에 따라 실습실 추가를 PC 연결로 복귀시켰다. 실습실 관리는 상단 메뉴에서 제거하고 기존 실습실 관리 버튼 안에서 이름 변경/삭제/PC 관리만 제공한다. 활성 실습실이 없으면 프로그램 설치에서 생성 폼을 바로 보여 주고, 생성한 실습실을 선택하여 PC 연결로 이동한다. 삭제된 실습실 선택기와 사용할 수 없는 채팅 입력은 빈 설치 화면에 표시하지 않는다. PC 연결과 빈 설치 화면은 LabCreate 폼과 같은 생성 함수를 사용한다.
+
+프런트엔드 17개, ESLint, Vite 빌드 통과. runtime/ui-run-wconp_1l 에 최종 UI 증거: PC 연결에서 추가, 관리에서 이름 변경/삭제, 전체 삭제, 새로고침, 빈 설치 화면에서 재생성, 새 실습실 자동 선택, 320px 화면 및 기존 기능 회귀 검사 통과. 실제 사용자 DB를 삭제하지 않고 임시 모의 DB에서 검증했다. 백엔드는 직전 Python 102개 통과 이후 변경하지 않았다. 커밋/푸시는 아직 하지 않았다.
+
+
+### 실습실 관리 입력 폼과 버튼 간격
+
+1440px 브라우저에서 이름 입력 폼과 다음 버튼 행 사이 간격 0px를 재현했다. lab-card 전용 규칙으로 버튼 행 상단에 16px 여백과 줄바꿈을 추가했다. 다른 폼과 데이터 로직은 변경하지 않았다. ESLint/빌드 및 전체 UI 검사 통과. runtime/ui-run-va_mug0e 에 1440/1024/768/760/390/320px 입력칸·버튼 쌍 사이 최소 8px 간격 검증 및 스크린샷이 있다.
+
+
+### VM 시험 전 변경 전달
+
+사용자가 실습실 관리/빈 상태/간격 수정을 커밋·푸시하도록 승인했다. 전달 전 Python 102개 재검증 통과. 마지막 프런트엔드 17개, lint/build와 runtime/ui-run-va_mug0e UI 검증을 포함한다. 기존 모의 서버를 종료하고 VM 연결 준비로 전환한다. 실제 설치 결과는 아직 없다.

@@ -21,3 +21,4 @@
 @media(max-width:380px){.topbar nav{height:60px}.topbar nav button{flex:1;min-width:0;flex-direction:column;justify-content:center;gap:3px;font-size:11px}.steps{gap:8px;padding:0;align-items:flex-start;justify-content:space-between}.steps li{flex:1;flex-direction:column;gap:4px;white-space:normal;text-align:center;font-size:10px}.steps li:not(:last-child):after{display:none}}
 
 @media(max-width:480px){.seat-list{grid-template-columns:1fr}}
+.lab-card .button-group{margin-top:16px;flex-wrap:wrap}

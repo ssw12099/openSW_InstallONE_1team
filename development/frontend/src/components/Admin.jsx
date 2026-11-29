@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Download, FileUp, Monitor, Check, Plus } from 'lucide-react';
+import { Download, FileUp, Monitor, Check } from 'lucide-react';
 import { api, downloadKit, label, date, parseDeviceCsv, parseDeviceFiles } from '../api';
 const blank = { seat: 1, device_uuid: '', host: '', port: 22, credential_id: 'lab', approved_test_vm: false };
-export default function Admin({ catalog, lab, devices, busy, run, refresh, setLab }) {
-  const [name, setName] = useState('');
+export default function Admin({ catalog, lab, devices, busy, run, refresh, onManageLabs }) {
   const [device, setDevice] = useState(blank);
   const [records, setRecords] = useState([]);
   const [trusted, setTrusted] = useState(false);
@@ -29,7 +28,7 @@ export default function Admin({ catalog, lab, devices, busy, run, refresh, setLa
     if (failures.length) throw new Error(`${failures.join(', ')}번 PC 점검 요청을 마치지 못했습니다. 다시 확인해 주세요.`);
   }
   return <>
-    <section className="panel"><div className="panel-heading"><h2>실습실</h2><span className="muted">처음 한 번 등록하면 계속 사용할 수 있어요.</span></div><form className="inline-form" onSubmit={e => { e.preventDefault(); run(async () => { const result = await api('/labs', { name }); await refresh(); await setLab(result.id); setName(''); setShowSetup(true); }); }}><label>새 실습실 이름<input required maxLength={80} placeholder="예: 공학관 1224호" value={name} onChange={e => setName(e.target.value)}/></label><button className="secondary-button" disabled={busy || !name.trim()}><Plus size={16}/>실습실 추가</button></form></section>
+    <section className="panel"><div className="panel-heading"><h2>{catalog.labs.find(item => item.id === lab)?.name || '실습실을 선택하세요'}</h2><button className="secondary-button" disabled={busy} onClick={onManageLabs}>실습실 이름 변경·삭제</button></div><p>선택한 실습실에 PC를 등록하고, 연결 정보를 수정하거나 등록을 해제할 수 있습니다.</p></section>
     <section className="panel"><div className="panel-heading"><h2>처음 연결하는 PC가 있나요?</h2><button className="text-button" onClick={() => setShowSetup(!showSetup)}>{showSetup ? '안내 접기' : '연결 준비하기'}</button></div><p className="muted">준비 도구를 한 번 실행하고 등록 파일을 모아 오면 됩니다. 매번 주소나 계정을 입력하지 않아도 돼요.</p>
       {showSetup && <><div className="setup-grid"><article><span className="step-number">1</span><h3>준비 도구 받기</h3><p>관리 PC 주소를 선택하세요. 이 주소는 고정하거나 DHCP 예약으로 유지해 주세요.</p><label>관리 PC 주소<select value={controller} onChange={e => setController(e.target.value)}>{addresses.map(a => <option key={a}>{a}</option>)}{!addresses.length && <option value="">주소를 찾지 못했어요</option>}</select></label><button className="secondary-button" disabled={busy || mock || !controller} onClick={() => run(() => downloadKit({ controller_ip: controller }))}><Download size={16}/>준비 도구 다운로드</button>{mock && <small>실제 연결 모드에서 받을 수 있어요.</small>}</article>
         <article><span className="step-number">2</span><h3>각 PC에서 한 번 실행</h3><p>승인된 테스트 PC에서 압축을 풀고 <strong>Start.cmd</strong>를 관리자 권한으로 실행하세요. 좌석 번호를 입력하면 연결 설정과 PC 정보 수집을 진행합니다.</p><small>관리 PC에서는 실행하지 마세요. 처음 준비할 때 인터넷이 필요합니다. 기존 원격 연결은 아래 고급 설정을 사용하세요.</small></article>

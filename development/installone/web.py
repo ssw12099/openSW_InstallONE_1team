@@ -191,6 +191,15 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None):
             db.execute('INSERT INTO labs VALUES(?,?)', (identifier, name))
         return {'id': identifier, 'name': name}
 
+    @app.post('/api/labs/{lab_id}/rename')
+    def rename_lab(lab_id: str, body: LabInput):
+        return service().store.rename_lab(lab_id, body.name)
+
+    @app.post('/api/labs/{lab_id}/remove')
+    def remove_lab(lab_id: str):
+        service().store.remove_lab(lab_id)
+        return {'status': 'removed'}
+
     @app.post('/api/labs/{lab_id}/devices')
     def register(lab_id: str, body: DevicesInput):
         service().store.register(lab_id, body.devices)

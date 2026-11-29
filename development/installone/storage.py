@@ -33,6 +33,7 @@ class Store:
             db.executescript('''
                 PRAGMA journal_mode=WAL;
                 CREATE TABLE IF NOT EXISTS labs(id TEXT PRIMARY KEY, name TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS archived_labs(id TEXT PRIMARY KEY, name TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS devices(
                   id TEXT PRIMARY KEY, lab_id TEXT NOT NULL REFERENCES labs(id), seat INTEGER NOT NULL,
                   device_uuid TEXT UNIQUE NOT NULL, host TEXT UNIQUE NOT NULL, data TEXT NOT NULL,
@@ -58,7 +59,7 @@ class Store:
                 for name, package, version in MOCK_PACKAGES:
                     profile = winget_profile(ProgramInput(name=name, package_id=package, version=version, scope='machine'), 'mock')
                     db.execute('INSERT OR IGNORE INTO profiles VALUES(?,?,1)', (profile['id'], dump(profile)))
-            if demo and not db.execute('SELECT 1 FROM labs').fetchone():
+            if demo and not db.execute('SELECT 1 FROM labs UNION ALL SELECT 1 FROM archived_labs').fetchone():
                 db.execute('INSERT INTO labs VALUES(?,?)', ('demo', '모의 실습실'))
                 for seat in range(1, 5):
                     device = dict(seat=seat, device_uuid=str(uuid.uuid5(uuid.NAMESPACE_DNS, f'installone-demo-{seat}')),
@@ -134,6 +135,7 @@ class Store:
     def catalog(self):
         with self.connect() as db:
             return {'labs': [dict(r) for r in db.execute('SELECT * FROM labs ORDER BY name')],
+                    'archived_labs': [dict(r) for r in db.execute('SELECT * FROM archived_labs ORDER BY name')],
                     'devices': self.devices(db), 'profile': self.profile(db), 'profiles': self.profiles(db),
                     'program_requests': [dict(r) for r in db.execute('SELECT * FROM program_requests ORDER BY created DESC LIMIT 100')]}
 
@@ -155,6 +157,29 @@ class Store:
                ON CONFLICT(id) DO UPDATE SET device_uuid=excluded.device_uuid,host=excluded.host,
                data=excluded.data,revision=excluded.revision,readiness='{}' ''',
                        (identifier, lab, model.seat, model.device_uuid, model.host, dump(data), revision))
+
+    def rename_lab(self, lab_id, name):
+        name = name.strip()
+        if not name:
+            raise ValueError('실습실 이름을 입력하세요.')
+        with self.connect(write=True) as db:
+            if not db.execute('UPDATE labs SET name=? WHERE id=?', (name, lab_id)).rowcount:
+                raise LookupError('실습실 없음')
+        return {'id': lab_id, 'name': name}
+
+    def remove_lab(self, lab_id):
+        with self.connect(write=True) as db:
+            if not db.execute('SELECT 1 FROM labs WHERE id=?', (lab_id,)).fetchone():
+                raise LookupError('실습실 없음')
+            if db.execute('SELECT 1 FROM locks JOIN devices ON devices.id=locks.device_id WHERE devices.lab_id=?', (lab_id,)).fetchone():
+                raise Conflict('작업 중이거나 확인 필요한 PC가 있는 실습실은 삭제할 수 없습니다.')
+            if db.execute("SELECT 1 FROM conversations WHERE lab_id=? AND state='interpreting'", (lab_id,)).fetchone():
+                raise Conflict('요청 해석 중입니다. 답변이 완료된 뒤 삭제하세요.')
+            # Keep the lab identity so saved jobs and chats remain browsable after removal.
+            db.execute('INSERT INTO archived_labs SELECT * FROM labs WHERE id=?', (lab_id,))
+            db.execute("UPDATE plans SET state='superseded' WHERE json_extract(snapshot,'$.lab_id')=? AND state IN ('ready','confirmed')", (lab_id,))
+            db.execute('DELETE FROM devices WHERE lab_id=?', (lab_id,))
+            db.execute('DELETE FROM labs WHERE id=?', (lab_id,))
 
     def remove_device(self, device_id):
         with self.connect(write=True) as db:
