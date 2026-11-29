@@ -268,3 +268,8 @@ API 경로·입력 계약·DB 스키마·기존 UI 구조·등록 프로그램 �
 현재 소스로 Python 100개·프런트 17개, lint·production build·pip check·actionlint·git diff --check를 다시 확인했습니다. npm audit와 PyPI 17개 OSV 조회에서 알려진 취약점 0건입니다. 후보 75파일과 접근 가능한 Git 이력 408blob에서 설정 키·개인키·대표 토큰 패턴 검출 0건이며, 실제 staged 내용도 별도로 검사합니다. 이는 알려진 검사 범위의 결과로 모든 취약점이 없다는 보증은 아닙니다. 사용자 승인으로 제거한 로그인은 아직 미구현이고 같은 PC의 다른 계정·프로세스가 접근할 수 있습니다.
 
 VM 4대는 Hyper-V 조회상 Off, 2세대이며 PC01의 체크포인트 9개와 PC02~04 각 4개를 확인했습니다. 현재 외부 가상 스위치 연결이며 VM 내부 상태·SSH 장치 지문·학생 계정은 미검증입니다. 기존 SSH 개인키와 known_hosts는 표준 사용자 .ssh 폴더에 있지만 프로젝트의 설정 경로와 일치하지 않습니다. 파일 자체·경로의 개인 환경 값은 커밋하지 않습니다. VM 시작·체크포인트 복원·원격 설치는 아직 수행하지 않았습니다.
+
+
+## First publication CI follow-up (2026-11-29)
+
+First development commit ba37b28 was pushed to integration/fr01. GitHub Actions run 46232175619 failed two PowerShell tests on both Windows runners. AST tests used ParseFile with the system ANSI encoding for BOM-less UTF-8 source; production reads UTF-8 explicitly and distributes Prepare-PC.ps1 with a BOM. Tests now parse explicitly decoded UTF-8, preserving every behavioral assertion, and verify the distributed BOM. All 100 local Python tests pass; hosted follow-up CI must still be checked. No production behavior changed.

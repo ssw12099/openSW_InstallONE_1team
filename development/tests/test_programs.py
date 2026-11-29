@@ -136,7 +136,9 @@ class OnboardingTests(unittest.TestCase):
         with patch('installone.onboarding.local_addresses', return_value=['192.168.50.2']):
             content = kit(self.settings, '192.168.50.2', runner)
             with zipfile.ZipFile(io.BytesIO(content)) as z:
-                script = z.read('Prepare-PC.ps1').decode('utf-8-sig')
+                encoded_script = z.read('Prepare-PC.ps1')
+                self.assertTrue(encoded_script.startswith(b'\xef\xbb\xbf'))
+                script = encoded_script.decode('utf-8-sig')
                 self.assertNotIn('test-private',script)
                 config = json.loads(base64.b64decode(re.search(r"FromBase64String\('([^']+)'\)",script)[1]))
                 self.assertEqual(config['public_key'], public_key())

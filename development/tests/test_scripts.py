@@ -27,7 +27,7 @@ class ScriptTests(unittest.TestCase):
                 quoted = str(path).replace("'", "''")
                 self.powershell(f"""
 $tokens=$null; $parseErrors=$null
-[void][Management.Automation.Language.Parser]::ParseFile('{quoted}', [ref]$tokens, [ref]$parseErrors)
+[void][Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('{quoted}', [Text.Encoding]::UTF8), [ref]$tokens, [ref]$parseErrors)
 if ($parseErrors.Count) {{ throw 'PowerShell syntax error' }}
 """)
 
@@ -38,7 +38,7 @@ if ($parseErrors.Count) {{ throw 'PowerShell syntax error' }}
                 output = self.powershell(r"""
 $ErrorActionPreference='Stop'
 $tokens=$null; $errors=$null
-$ast=[Management.Automation.Language.Parser]::ParseFile('__PATH__',[ref]$tokens,[ref]$errors)
+$ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('__PATH__', [Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
 $task=@($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.TryStatementAst] })[0]
 $install=@($task.Body.Statements | Where-Object { $_.Extent.Text.StartsWith('if (-not $reused)') })[0]
 $statements=@($install.Clauses[0].Item2.Statements)
@@ -68,7 +68,7 @@ $script:captured | ConvertTo-Json -Compress
                 code = """
 $ErrorActionPreference='Stop'
 $tokens=$null; $parseErrors=$null
-$ast=[Management.Automation.Language.Parser]::ParseFile('__PATH__', [ref]$tokens, [ref]$parseErrors)
+$ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('__PATH__', [Text.Encoding]::UTF8), [ref]$tokens, [ref]$parseErrors)
 $task=@($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.TryStatementAst] })[0]
 $install=@($task.Body.Statements | Where-Object { $_.Extent.Text.StartsWith('if (-not $reused)') })[0]
 $statements=@($install.Clauses[0].Item2.Statements)
@@ -98,7 +98,7 @@ $rebootRequired=$false; $markerOwned=$true; $marker='marker'; $installer='instal
         quoted = str(ROOT/'scripts/winget_task.ps1').replace("'", "''")
         output = self.powershell(r"""
 $ErrorActionPreference='Stop'; $tokens=$null; $errors=$null
-$ast=[Management.Automation.Language.Parser]::ParseFile('__PATH__',[ref]$tokens,[ref]$errors)
+$ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('__PATH__', [Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
 $fn=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Test-InstalledScope'},$true))[0]
 if (-not $fn) { throw 'Scope verification function missing' }
 . ([scriptblock]::Create($fn.Extent.Text))
@@ -134,7 +134,7 @@ foreach ($case in $cases) {
             with self.subTest(scope=scope):
                 output = self.powershell(r"""
 $ErrorActionPreference='Stop'; $tokens=$null; $errors=$null
-$ast=[Management.Automation.Language.Parser]::ParseFile('__PATH__',[ref]$tokens,[ref]$errors)
+$ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('__PATH__', [Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
 $task=@($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.TryStatementAst] })[0]
 $statements=@($task.Body.Statements | Where-Object { $_.Extent.Text.StartsWith('$scope = if') -or $_.Extent.Text.StartsWith('$result = Install-WinGetPackage') })
 if ($statements.Count -ne 2) { throw 'Installation invocation not found' }
@@ -152,7 +152,7 @@ $script:captured | ConvertTo-Json -Compress
         quoted = str(ROOT/'scripts/prepare_pc.ps1').replace("'", "''")
         output = self.powershell(r"""
 $ErrorActionPreference='Stop'; $tokens=$null; $errors=$null
-$ast=[Management.Automation.Language.Parser]::ParseFile('__PATH__',[ref]$tokens,[ref]$errors)
+$ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('__PATH__', [Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
 $condition=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.IfStatementAst] -and $node.Extent.Text.StartsWith('if (Get-Service sshd')},$true))[0]
 if (-not $condition.ElseClause) { throw 'Setup capability block missing' }
 function Add-WindowsCapability { [pscustomobject]@{RestartNeeded=$true} }

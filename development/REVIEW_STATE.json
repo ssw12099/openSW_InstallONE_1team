@@ -53,7 +53,7 @@
   },
   "current_live_ai_verified": false,
   "current_real_vm_install_verified": false,
-  "ci_executed": false,
+  "ci_executed": true,
   "ci_static_verified": true,
   "alt_tab": {
     "user_report": "User confirmed reboot cleared both entries; cause remains unconfirmed",
@@ -96,7 +96,7 @@
     "development/.python-version": "4f4c88910b6d485ae689143880e5e81b595a48a51ecb391b2f14feaec106d180",
     "development/ARCHITECTURE.md": "7ed9b57c3f97e6e45b56f7cd1cb9072aa79de06d0a1d4b820c7d157fd8b27976",
     "development/COMPARISON.md": "2594c6bf88a47ab9e96e5362976cb327a47bcbc5eb4847d5a009f57055467b46",
-    "development/CONTEXT.md": "6c01affd4a68718f3d06d537a29757bb6ab7030e6fcedaec1ac01b57d18a33be",
+    "development/CONTEXT.md": "ce3dd9c3a3760f8413c2cc03e306a575f83ef2a83cdd31954e6681a9ed00775b",
     "development/README.md": "82358cd1d5bedba53073ba0017e728afcb32dd281154c925d243317ba5f70002",
     "development/VM_TEST.md": "37296423c41c5fa3fdf380507a61bbd088984f30020bbb19e79c42520ffa5b3b",
     "development/frontend/.node-version": "2a4a3fac7ea8694f168266bd3a930b3fc5faa6e503d577d99c024f74582e4cb5",
@@ -140,9 +140,9 @@
     "development/server.py": "5915ec05b618100194c3c9c9a3ff1ec50e7e3b6ca4644ec56b47b0a7a77392ae",
     "development/tests/test_ai.py": "85e891e68c95df013c922c910ab2b17fb6f5cc8a398df88782bc3379b1c7b2d3",
     "development/tests/test_integration.py": "b413c14cad448a4a82737db850f0f07ad8e6c8a1c5cfb4dcfcc26ed1884dc0a7",
-    "development/tests/test_programs.py": "dcf384b9aa4b89e6fdd09e25d9d11b911cea449a389a7bf55072545ae40bec0d",
+    "development/tests/test_programs.py": "1150e973ab83b524262e176ff7d625b4953a82b52d384f502ed6f99efd2354f7",
     "development/tests/test_remote.py": "3311f68bf2e890a05fdcfca46b8c3622373e8da17a79aeb58a1831616ee8f03c",
-    "development/tests/test_scripts.py": "769993f1a4f3177d93a743910458411a54e7c9049321165f0a5f2f46a8d54dbb",
+    "development/tests/test_scripts.py": "d1c3c49bf7153bd4690997006c339f3ffd36f86d0ce795eb66af6a199e3a076e",
     "development/tests/test_security.py": "9f2adc6ab1b6d662a2683fbdc5d15d90afba71d2ffd3a755f10a88961c49d3b4",
     ".github/ISSUE_TEMPLATE/bug.md": "a5b16d03e1454c6e9dc5aac48cae4a9b9695642fddc176cfa032d3d63bb1eb87",
     ".github/ISSUE_TEMPLATE/task.md": "7cd070a5ee5aca2d1b5f030eddb51634ef9f237ffda63b728b4b94e1d5d4202a",
@@ -282,7 +282,7 @@
     "actionlint_passed": true,
     "npm_vulnerabilities": 0,
     "python_osv_vulnerabilities": 0,
-    "hosted_ci_status": "Check GitHub Actions for the delivered commit"
+    "hosted_ci_status": "Initial run 46232175619 failed PowerShell test source decoding; follow-up uses explicit UTF-8, hosted result pending"
   },
   "file_hash_format": "SHA-256 of LF-normalized text; docx binary unchanged"
 }
