@@ -8,6 +8,7 @@ import base64
 import gzip
 import io
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -149,6 +150,30 @@ class OnboardingTests(unittest.TestCase):
                 launcher = z.read('Start.cmd').decode()
                 self.assertIn('if "%errorlevel%"=="2" exit /b 0\r\npause', launcher)
             with self.assertRaises(ValueError): kit(self.settings,'192.168.50.99',runner)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows preparation launcher')
+    def test_kit_launcher_ignores_inherited_incompatible_powershell_modules(self):
+        modules = self.root / 'incompatible-modules' / 'Microsoft.PowerShell.Security'
+        modules.mkdir(parents=True)
+        (modules / 'Microsoft.PowerShell.Security.psd1').write_text(
+            "@{ModuleVersion='7.0.0';RootModule='Security.psm1';FunctionsToExport=@('Get-Acl')}")
+        (modules / 'Security.psm1').write_text("throw 'Incompatible PowerShell runtime'; function Get-Acl { }")
+        environment = {**os.environ, 'PSMODULEPATH': str(modules.parent)}
+        probe = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
+                                "$ErrorActionPreference='Stop'; Get-Acl -LiteralPath $env:TEMP | Out-Null"],
+                               env=environment, capture_output=True, timeout=20)
+        self.assertNotEqual(probe.returncode, 0)
+        with patch('installone.onboarding.local_addresses', return_value=['192.168.50.2']):
+            with zipfile.ZipFile(io.BytesIO(kit(self.settings, '192.168.50.2'))) as archive:
+                (self.root / 'Start.cmd').write_bytes(archive.read('Start.cmd'))
+        # Exercise the real launcher with a harmless probe, never the actual PC setup script.
+        (self.root / 'Prepare-PC.ps1').write_text(
+            "$ErrorActionPreference='Stop'\nGet-Acl -LiteralPath $PSScriptRoot | Out-Null\n"
+            "[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'checked.txt'), $PSVersionTable.PSVersion.Major.ToString())\nexit 2\n")
+        result = subprocess.run(['cmd.exe', '/d', '/c', str(self.root / 'Start.cmd')],
+                                env=environment, capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+        self.assertEqual((self.root / 'checked.txt').read_text(), '5')
 
     def test_simultaneous_kit_downloads_generate_only_one_controller_key(self):
         (self.folder/'controller_ed25519').unlink()

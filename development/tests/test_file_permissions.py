@@ -20,6 +20,8 @@ class FilePermissionsTests(unittest.TestCase):
                     target.mkdir() if directory else target.write_text('test only')
                     environment = {**os.environ, 'INSTALLONE_ACL_TEST': str(target),
                                    'INSTALLONE_SETUP_TEST': str(Path(__file__).resolve().parents[1] / 'scripts/prepare_pc.ps1')}
+                    # A pwsh parent otherwise passes incompatible modules through Python to Windows PowerShell.
+                    environment = {key: value for key, value in environment.items() if key.upper() != 'PSMODULEPATH'}
                     def powershell(code):
                         result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand',
                             base64.b64encode(("$ErrorActionPreference='Stop'\n" + code).encode('utf-16le')).decode()],
@@ -62,6 +64,7 @@ foreach ($rule in $safeAcl.Access) {
             existing = root / 'existing.txt'
             existing.write_text('test only')
             environment = {**os.environ, 'INSTALLONE_ACL_TEST': str(root)}
+            environment = {key: value for key, value in environment.items() if key.upper() != 'PSMODULEPATH'}
             def powershell(script):
                 result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
                     "$ErrorActionPreference='Stop'; $root=$env:INSTALLONE_ACL_TEST; " + script],

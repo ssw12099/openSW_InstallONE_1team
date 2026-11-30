@@ -1,8 +1,8 @@
 {
   "handoff_date_kst": "2026-11-30",
   "branch": "integration/fr01",
-  "source_sha256": "8e23340b4ccab071ecf0c344a5cbd8794180fbab98862ff55614f5ee5eb9f5df",
-  "offline_tests_passed": 132,
+  "source_sha256": "b6d80066343153c3c2aba9e625f617b3f919d9d61ff8682847d71ce0f26bea07",
+  "offline_tests_passed": 133,
   "frontend_unit_tests_passed": 19,
   "lint_passed": true,
   "production_build_passed": true,
@@ -53,7 +53,7 @@
   },
   "current_live_ai_verified": false,
   "current_real_vm_install_verified": false,
-  "ci_executed": false,
+  "ci_executed": true,
   "ci_static_verified": true,
   "alt_tab": {
     "user_report": "User confirmed reboot cleared both entries; cause remains unconfirmed",
@@ -747,5 +747,22 @@
       "configured_api_key_matches": 0,
       "env_tracked": false
     }
+  },
+  "post_push_ci_fix": {
+    "date_kst": "2026-11-30",
+    "failed_commit": "9d7e8399f4160277d0ba4ae6bd27c78331f09474",
+    "failed_run": "https://github.com/ssw12099/openSW_InstallONE_1team/actions/runs/46331143993",
+    "affected_matrix": [
+      "Python 3.11 / Node 22.13.1",
+      "Python 3.14.10 / Node 26.12.1"
+    ],
+    "cause": "PowerShell 7 module paths inherited through Python caused Windows PowerShell 5.1 Get-Acl autoload failure",
+    "fix": "Remove inherited PSModulePath only in Windows PowerShell child environments; scope preparation launcher changes with setlocal",
+    "regression": "Reproduced incompatible module failure; actual generated launcher succeeded with harmless ACL probe, and all 133 tests passed under injected incompatible module path",
+    "local_log": "runtime/ci-module-regression.log",
+    "security_assertions_skipped": false,
+    "hosted_ci_after_fix": "Pending at commit creation",
+    "previous_ui_source_hash_retained": true,
+    "reference": "https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_psmodulepath?view=powershell-7.6#starting-windows-powershell-from-powershell-7"
   }
 }

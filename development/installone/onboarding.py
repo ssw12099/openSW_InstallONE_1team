@@ -67,7 +67,8 @@ def kit(settings, controller_ip, runner=subprocess.run):
     data = io.BytesIO()
     with zipfile.ZipFile(data, 'w', zipfile.ZIP_DEFLATED) as archive:
         archive.writestr('Prepare-PC.ps1', b'\xef\xbb\xbf' + script.encode())
-        archive.writestr('Start.cmd', '@echo off\r\ncd /d "%~dp0"\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Prepare-PC.ps1"\r\nif "%errorlevel%"=="2" exit /b 0\r\npause\r\n')
+        # Rebuild Windows PowerShell's module path even when the kit was launched from pwsh.
+        archive.writestr('Start.cmd', '@echo off\r\nsetlocal\r\nset "PSModulePath="\r\ncd /d "%~dp0"\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Prepare-PC.ps1"\r\nif "%errorlevel%"=="2" exit /b 0\r\npause\r\n')
         archive.writestr('먼저 읽어주세요.txt', '승인된 실습실 PC에서 압축을 풀고 Start.cmd를 관리자 권한으로 실행하세요.\n관리 PC에서 실행하지 마세요. 좌석 번호 입력 후 연결 설정 변경에 동의해야 진행합니다.\nPC 옆에 생성된 pc-번호.json을 USB로 회수한 뒤 InstallONE에서 일괄 등록합니다.\n다른 도구로 만든 기존 SSH 설정은 변경하지 않고 중단합니다. VM_TEST.md의 수동 연결을 사용하세요.\n')
     return data.getvalue()
 
