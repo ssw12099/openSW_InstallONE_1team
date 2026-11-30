@@ -10,7 +10,18 @@ FastAPI 하나가 React 빌드와 API를 함께 제공합니다. 자연어 대�
 
 필수 환경은 Windows, Python 3.11 이상, Node.js 22.13.x 이상인 22 계열 또는 24 이상입니다. 검증 환경은 Python 3.14.10·Node 26.12.1이며 .python-version과 frontend/.node-version에 기록했습니다. 다른 버전은 의존성 요구 범위이며 실제 실행 검증을 뜻하지 않습니다.
 
-저장소 루트의 PowerShell에서 실행합니다. 이미 준비된 `.venv`와 `node_modules`를 다시 만들 필요는 없습니다.
+처음 받는 사용자는 아래 순서로 실행합니다. `Prepare.cmd`가 화면 빌드와 Python 의존성 설치를 준비합니다.
+
+```powershell
+git clone --branch integration/fr01 https://github.com/ssw12099/openSW_InstallONE_1team.git
+cd openSW_InstallONE_1team\development
+.\Prepare.cmd
+.\InstallONE.cmd
+```
+
+GitHub의 Code → Download ZIP을 사용할 때도 `integration/fr01` 브랜치를 선택하고 압축을 푼 뒤 같은 두 파일을 실행하세요. 체험 모드는 API 키나 실습실 PC 없이 사용할 수 있으며, 첫 화면에서 본인 비밀번호를 설정합니다. 노트북으로 기존 기록과 연결을 옮기는 방법은 [운영 안내](OPERATIONS.md)를 따르세요.
+
+아래는 개별 명령으로 준비하는 개발자용 방법입니다. 저장소 루트 PowerShell에서 실행하며 이미 준비된 `.venv`와 `node_modules`를 다시 만들 필요는 없습니다.
 
 ```powershell
 python -m venv development/.venv
@@ -19,13 +30,14 @@ Push-Location development/frontend
 npm.cmd ci --no-audit --no-fund
 npm.cmd run build
 Pop-Location
-development/.venv/Scripts/python.exe -X utf8 development/server.py --setup-admin
-development/.venv/Scripts/python.exe -X utf8 development/server.py --ai mock --executor mock
+development/.venv/Scripts/python.exe -X utf8 development/server.py --ai mock --executor mock --open-browser
 ```
 
-비밀번호는 터미널에서 두 번 입력합니다(12~128자, 입력 내용은 표시하지 않음). 기본 비밀번호와 웹 초기 등록 기능은 없습니다. 설정은 DB 폴더의 `operator.json`에 소금값과 PBKDF2-HMAC-SHA256 600,000회 해시로 저장합니다. 비밀번호 재설정도 `--setup-admin`으로 하며 기존 세션은 즉시 무효화됩니다. 사용자 지정 DB는 `development/runtime` 안에 두고 설정·실행 시 같은 `--db`를 지정하세요. `--db` 상대 경로는 현재 터미널 폴더 기준입니다.
+최초 실행은 서버가 자동으로 연 브라우저에서 비밀번호를 두 번 입력합니다(12~128자). 담당자만 받은 일회용 초기 설정 링크는 20분 후 만료하며 기존 비밀번호를 덮어쓰지 않습니다. 기본 비밀번호는 없습니다. 설정은 DB 폴더의 `operator.json`에 소금값과 PBKDF2-HMAC-SHA256 600,000회 해시로 저장합니다. 기존 비밀번호는 그대로 유지됩니다. 웹 화면의 **계정**에서 현재 비밀번호를 확인한 뒤 변경할 수 있으며 기존 세션은 모두 무효화됩니다. 로컬 관리자의 복구용 `--setup-admin`도 유지합니다. 사용자 지정 DB는 `development/runtime` 안에 두고 설정·실행 시 같은 `--db`를 지정하세요. `--db` 상대 경로는 현재 터미널 폴더 기준입니다.
 
-접속: 브라우저에서 **http://127.0.0.1:8765** 를 열고 로그인합니다. 세션은 최대 8시간이며 로그아웃·서버 재시작 때 무효화됩니다. 종료: 서버 터미널에서 Ctrl+C. 로그인은 분당 5회까지 시도할 수 있습니다. 쿠키는 HttpOnly·SameSite=Strict이며 이 localhost HTTP 구조에서만 사용합니다.
+접속: 브라우저에서 **http://127.0.0.1:8765** 를 열고 로그인합니다. 세션은 로그인 시점부터 최대 8시간이며 새로고침·서버 재시작 후에도 유지됩니다. 로그아웃·비밀번호 변경/재설정 때 무효화됩니다. 토큰 원문은 HttpOnly·SameSite=Strict 쿠키에만 두고 서버에는 SHA-256 해시·만료 시각·자격 증명 지문을 보호된 `operator-sessions.sqlite3`에 저장합니다. 이 localhost HTTP 구조에서만 사용합니다. 로그인은 분당 5회까지 시도할 수 있습니다. 종료: 서버 터미널에서 Ctrl+C.
+
+터미널 없이 시작·종료·기록 백업·복원을 하려면 **development/InstallONE.cmd**를 사용하세요. 새 PC용 배포 ZIP은 프론트 빌드 후 `development/.venv/Scripts/python.exe -X utf8 development/scripts/build_release.py`로 만듭니다. 개인 설정·실제 기록·키를 포함하지 않는 명시적 파일 목록으로 패키징합니다. 빌드된 배포 ZIP은 Python만 필요하지만 GitHub 소스 ZIP은 Node.js도 필요합니다. Python을 포함한 단일 EXE는 아닙니다. [운영 안내](OPERATIONS.md)에 첫 설정·이전·백업·검증 범위를 정리했습니다.
 
 실제 AI 또는 SSH 모드의 서버는 시작 전에 `development` 안의 실행 코드·의존성·`.env`·기록 파일 권한을 현재 Windows 계정, SYSTEM, Administrators로 제한합니다. 참조하는 SSH 키와 known_hosts도 제한하며 실패하면 서버를 열지 않습니다. 기존 명시적 허용 항목도 제거하고 링크·정션은 거절합니다. 이 폴더는 담당자 전용으로 사용하세요. 운영 서버는 평소 담당자 계정으로 실행하며, 기존 파일의 소유권 때문에 거절되면 관리자가 권한을 정리해야 합니다. 같은 Windows 계정으로 실행되는 악성 프로그램이나 OS 관리자로부터 격리하는 구조는 아닙니다.
 
@@ -66,17 +78,21 @@ development/.venv/Scripts/python.exe -X utf8 development/server.py --ai haigpt -
 
 ## 밝은 UI · 연결 준비 · 프로그램 확장
 
-메뉴는 프로그램 설치 / 작업 내역 / PC 연결 / 프로그램 관리입니다. 기술 설정과 로그는 접어서 표시합니다. 모의 모드는 Python·Git·VS Code·7-Zip·VLC 예시를 제공합니다. **모의 검색은 실제 카탈로그 조회가 아니며**, 실제 SSH 모드는 Python 외 프로그램을 자동 등록하지 않습니다.
+메뉴는 프로그램 설치 / 작업 내역 / PC 연결 / 프로그램 관리입니다. 기술 설정과 로그는 접어서 표시합니다. Python·Git·VS Code·Eclipse(JDK 21)·Arduino IDE를 기본 제공하므로 별도 검색·등록 없이 이름으로 요청할 수 있습니다. 기존 DB에는 빠진 기본 프로필만 추가하며 기존 등록 버전·범위·작업 기록은 덮어쓰지 않습니다. **모의 검색은 실제 카탈로그 조회가 아니며**, 모의 등록은 실제 실행 시 계속 차단합니다.
+
+기본 WinGet 버전은 Git 2.56.1, VS Code 1.148.0, Eclipse 2026-09 + Temurin JDK 21.0.13.102, Arduino IDE 2.3.11입니다. 네 프로필은 모든 사용자 범위로 설정되며 서버 시작만으로 PC에 설치하지 않습니다. Eclipse 프로필은 같은 PC 작업 잠금 안에서 JDK → IDE 순서로 실행합니다. 구성요소 하나라도 실패하거나 상태가 불명확하면 전체 성공으로 처리하지 않고 각 결과를 보존합니다. 상태 재조회는 두 구성요소를 모두 조회하며 설치 명령을 보내지 않습니다. IDE 실행·Eclipse 프로젝트의 JDK 선택·Arduino 보드/드라이버·학생 계정 사용은 별도 검증 범위입니다.
 
 **PC 연결**: 실제 모드에서 준비 도구를 다운로드 → 승인된 새 Windows 테스트 PC마다 한 번 실행 → USB로 회수한 JSON 파일들을 일괄 등록 → 전체 연결 확인. 주소·UUID·접속 계정을 매번 입력할 필요가 없습니다. 기존 SSH 서비스가 있는 PC는 설정을 보호하기 위해 도구가 중단하며 고급 수동/CSV 등록을 사용합니다. 관리 PC와 대상 주소는 고정 또는 DHCP 예약으로 유지하세요.
 
-준비 도구 생성은 프로젝트 `runtime/connections`에 관리 키를 만들고 파일 권한을 제한합니다. 다운로드에 공개키만 포함하며 관리 PC의 SSH 서비스/방화벽은 변경하지 않습니다. 대상 PC에서는 사용자 확인 후 OpenSSH·공개키·관리 PC 주소로 제한한 방화벽·WinGet을 준비합니다. 직접 회수한 파일의 호스트 키만 신뢰하고 변경된 키를 조용히 덮어쓰지 않습니다. **이번 개발 중 준비 도구나 실제 키 생성 명령을 실행하지 않았습니다.** 테스트는 임시 모의 키 파일과 주입한 실행기만 사용했습니다.
+준비 도구 생성은 프로젝트 `runtime/connections`에 관리 키를 만들고 파일 권한을 제한합니다. 다운로드에 공개키만 포함하며 관리 PC의 SSH 서비스/방화벽은 변경하지 않습니다. 대상 PC에서는 사용자 확인 후 OpenSSH·공개키·관리 PC 주소로 제한한 방화벽·WinGet을 준비합니다. 직접 회수한 파일의 호스트 키만 신뢰하고 변경된 키를 조용히 덮어쓰지 않습니다. 이전 소스로 준비 도구를 통한 4대 VM 등록·설치를 사용자가 확인했습니다. 이번 변경의 자동 검사는 임시 키 파일과 주입한 실행기를 사용하며 실제 VM 설정을 바꾸지 않습니다.
 
 **프로그램 관리**: 준비된 PC 한 대로 WinGet 이름 검색 → 프로그램·고정 버전·사용 범위 선택 → 등록 → 이름으로 설치 요청. 한 작업은 프로그램 하나이고 PC는 최대 4개씩 병렬 실행합니다. 체험 검색으로 등록한 프로그램은 실제 실행을 차단합니다. 등록 변경은 기존 계획을 무효화합니다. 카탈로그에 없는 유료·기관 전용 제품은 추가 요청으로 로컬 DB에 보관하고, 적합한 프로그램 등록 후 연결할 수 있습니다. 외부 메시지를 전송하거나 임의 EXE/MSI·라이선스 활성화를 자동 처리하지 않습니다.
 
 WinGet은 정확한 패키지 ID·버전·출처·범위를 지정하고 설치 후 ID/설치 목록 버전을 다시 확인합니다. 종료 코드만으로 성공 처리하지 않습니다. 실행 기능과 학생 계정 사용은 별도 검증이며, 기존 설치의 모든 사용자 범위가 불명확하면 재사용 성공으로 처리하지 않습니다. 재부팅 필요 결과는 자동 재부팅 없이 확인 필요로 남깁니다. Python은 기존 버전·예제 42·pip 검사를 유지합니다.
 
 기술 근거: Microsoft [검색 계약](https://github.com/microsoft/winget-cli/blob/master/src/PowerShell/Help/Microsoft.WinGet.Client/Find-WinGetPackage.md), [설치 계약](https://github.com/microsoft/winget-cli/blob/master/src/PowerShell/Help/Microsoft.WinGet.Client/Install-WinGetPackage.md), [설치 목록 조회](https://github.com/microsoft/winget-cli/blob/master/src/PowerShell/Help/Microsoft.WinGet.Client/Get-WinGetPackage.md). 구조화된 객체를 사용하며 번역된 CLI 표를 파싱하지 않습니다.
+
+설치 범위는 요청한 레지스트리 하이브와 정확한 버전을 대조합니다. 매니페스트에 제품 코드가 없는 Git·VS Code는 고정된 설치 식별자만 사용하고, portable 패키지는 WinGet이 기록한 패키지 ID·공식 소스 ID·설치 형식을 함께 확인합니다. 근거: [Git 설치 식별자](https://github.com/git-lfs/git-lfs/blob/main/script/windows-installer/inno-setup-git-lfs-installer.iss), [VS Code 설치 식별자](https://github.com/desktop/desktop/blob/development/app/src/lib/editors/win32.ts), [WinGet portable 등록 방식](https://github.com/microsoft/winget-cli/blob/master/src/AppInstallerCLICore/PortableInstaller.cpp), [고정 버전 매니페스트](https://github.com/microsoft/winget-pkgs/tree/master/manifests). WinGet 준비 검사는 버전 문자열뿐 아니라 실제 카탈로그 호출도 확인합니다.
 
 ## 구현 범위
 
@@ -91,9 +107,9 @@ WinGet은 정확한 패키지 ID·버전·출처·범위를 지정하고 설치 
 
 ## 남은 검증·제약
 
-실제 HaiGPT는 34개 시나리오의 44회 대화와 브라우저의 자유로운 추가 답변·중간 설명·작업 상담 흐름을 검증했습니다. 범위·제외·전체 좌석, 오타·한글 수사·간접 부탁·짧은 동의, 중간 정정, 부정·가정, 모호한 제품 확인, 실패 좌석 식별 등을 포함합니다. 테스트 문구를 시스템 프롬프트의 예문으로 넣지 않았습니다. 이는 해당 입력의 회귀 검사이며 모든 자연어의 정확도를 보장하지 않습니다. 오류 상담은 모의 실패 상태를 근거로 검사했습니다. SSH/Windows 설치 및 4대 신규 설치·재사용, 모든 사용자 설치와 학생 계정 사용은 통합판에서 **미검증**입니다.
+이전 실제 HaiGPT 검증 기록에는 34개 시나리오의 44회 대화와 브라우저의 자유로운 추가 답변·중간 설명·작업 상담 흐름이 포함됩니다. 이는 해당 입력의 회귀 검사이며 모든 자연어의 정확도를 보장하지 않습니다. 이후 2026-11-29~30 사용자가 Windows VM 4대의 준비·등록·Python 신규 설치·재사용·버전·예제 42·pip 및 연결 중단 후 재조회를 확인했습니다. PC01에서 Git·VS Code·Eclipse·Arduino 설치와 실행도 확인했습니다. 이는 당시 소스의 수동 시험 근거이며, 이번 변경 전체의 VM 회귀 시험이나 학생 계정 검증을 의미하지 않습니다.
 
-다중 사용자 로그인/RBAC, 중앙 배포, 네트워크만으로 무설정 PC 자동 발견·등록, 자동 장애 복구, WinRM/Ansible 실행기는 구현하지 않았습니다. 설치 문제는 수집된 상태를 설명하고 재조회·재시도 계획으로 이어가는 범위입니다. 임의 복구 명령·강제 재설치·자동 재부팅·실행 중 취소는 지원하지 않습니다. 준비 점검 성공도 다운로드 가능 여부와 학생 계정 사용을 보장하지 않습니다. 새 준비 도구와 WinGet 경로는 실제 VM 미검증이며 연결 시간 절약도 아직 측정하지 않았습니다.
+다중 사용자 로그인/RBAC, 중앙 배포, 네트워크만으로 무설정 PC 자동 발견·등록, 자동 장애 복구, WinRM/Ansible 실행기는 구현하지 않았습니다. 설치 문제는 수집된 상태를 설명하고 재조회·재시도 계획으로 이어가는 범위입니다. 임의 복구 명령·강제 재설치·자동 재부팅·실행 중 취소는 지원하지 않습니다. 준비 점검 성공도 다운로드 가능 여부와 학생 계정 사용을 보장하지 않습니다. 최신 변경의 VM 회귀 시험과 연결 시간 절약 측정은 아직 하지 않았습니다.
 
 실습실당 대규모 운영은 시험하지 않았습니다. 완료 이력은 실습실마다 최근 50개를 표시하며, 진행 중·확인 필요 작업은 개수 제한 없이 조회합니다. 작업 내역은 **설치 작업 / 채팅 기록**을 나눠 8개씩 표시합니다. 조회한 목록 안에서 프로그램 또는 대화 제목·표시 날짜로 검색하고, 작업은 진행 중 / 확인 필요·실패 / 완료로 거를 수 있습니다. 작업 상세는 PC별 결과를 먼저 보여주며 관련 대화는 펼쳐서 확인합니다. 이전 프로토타입 DB를 덮어쓰거나 자동 이관하지 않습니다. 작업 진행/확인 필요 상태에서는 대상 PC를 교체하지 말고, 해당 PC의 자격 증명·키를 변경하기 전에 작업을 정리하세요. 새 계획은 대상 PC별 설정을 검사하므로 다른 PC 추가가 기존 작업의 재확인을 막지 않습니다. 이전 버전에 저장된 실행 작업은 당시의 전체 설정 검사를 유지합니다. 이전 버전의 미실행 계획은 새 요청으로 다시 생성해야 합니다.
 
@@ -153,7 +169,7 @@ npm.cmd run build
 Pop-Location
 ```
 
-2026-11-30 Windows 오프라인 Python 테스트 127개, 프론트 테스트 19개, lint와 프론트 빌드를 통과했습니다. API 테스트는 실제 로그인 절차를 거치며 외부 HTTP와 자식 프로세스를 차단합니다. SSH 테스트는 주입한 모의 실행기만 사용합니다. PowerShell은 AST 구문 검사와 추출한 동의·방화벽·SSH 정책·종료 코드 분기를 검사합니다. 시스템 변경 명령은 모의 함수로 바꾸며 임시 파일만 사용합니다. Windows 파일 권한은 임시 폴더에서 실제 DACL 제거·상속을 확인했습니다. 대상 준비/설치 스크립트 전체를 개발 PC에서 실행하지 않습니다.
+2026-12-01 Windows 오프라인 Python 테스트 170개, 프론트 테스트 20개, lint와 프론트 빌드를 통과했습니다. API 테스트는 실제 로그인 절차를 거치며 외부 HTTP와 자식 프로세스를 차단합니다. SSH 테스트는 주입한 모의 실행기만 사용합니다. PowerShell은 AST 구문 검사와 추출한 동의·방화벽·SSH 정책·종료 코드 분기를 검사합니다. 시스템 변경 명령은 모의 함수로 바꾸며 임시 파일만 사용합니다. Windows 파일 권한은 임시 폴더에서 실제 DACL 제거·상속을 확인했고, 바로가기는 임시 폴더에서 실제 COM 생성·재사용·충돌 거절을 검사했습니다. 대상 준비/설치 스크립트 전체를 개발 PC에서 실행하지 않습니다.
 
 2026-11-29 이전 정비 단계에서는 Python 74개·프론트 4개·lint·빌드와 모의 브라우저 검사를 통과했습니다. 새 요청의 이전 계획 폐기, 프로그램 등록·4대 설치, 전체 연결 점검, 390px 화면을 확인했습니다. HaiGPT 인증·모델 조회와 실제 대화 34개 시나리오/44회는 해당 이전 소스로 검증한 기록입니다. 설치와 오류 상황은 모의이며, 이번 브라우저 검사는 모의 AI를 사용했습니다. 소스별 검증 근거는 REVIEW_STATE.json과 CONTEXT.md를 확인하세요.
 
@@ -174,14 +190,24 @@ UI 검사: localhost 모의 서버와 프로젝트 전용 headless Edge(디버�
 ## 전체 감사 후 수정 사항
 
 - API는 localhost에서 직접 접근합니다. POST의 Origin·X-InstallONE-Token 검사, Host·접속 주소 제한, 요청 크기·속도 제한은 유지합니다.
-- 관리 담당자 비밀번호를 CLI에서 초기 설정하고, 서버가 모든 관리 API에서 세션을 검증합니다. 한 담당자 구조이며 다중 사용자별 권한 분리는 제공하지 않습니다. 같은 Windows 계정을 탈취한 악성 프로그램과 OS 관리자는 신뢰 경계 밖입니다.
+- 관리 담당자 비밀번호는 첫 웹 화면에서 설정하고 서버가 모든 관리 API에서 세션을 검증합니다. 로그인은 8시간 유지되며 로그아웃·비밀번호 변경 시 종료됩니다. CLI 초기 설정·재설정도 지원합니다. 한 담당자 구조이며 다중 사용자별 권한 분리는 제공하지 않습니다. 같은 Windows 계정을 탈취한 악성 프로그램과 OS 관리자는 신뢰 경계 밖입니다.
 - PC 등록은 프로세스·파일 잠금으로 직렬화합니다. 기존 DB 트랜잭션 안에서 연결 파일 교체를 준비하고, 파일/DB 저장 오류 시 이전 파일을 복원합니다. 기존 키·수동 설정·DB 스키마를 일괄 변환하거나 삭제하지 않습니다. 강제 종료·전원 손실 중 다중 파일 교체의 자동 복구는 별도 검증 대상입니다.
 - 실행 완료 계획의 재확인은 기존 job_id를 반환합니다. 응답 유실 후 같은 버튼으로 기존 작업에 복귀하며 신규 설치를 생성하지 않습니다.
 - 본문은 수신 중 100KB로 제한하고 수신 제한 시간은 15초입니다. 인증된 API의 분당 한도는 읽기 1200회, 변경 240회, AI/프로그램 검색 30회이며 초과 시 429와 Retry-After를 반환합니다.
 - 기존 GET /api/jobs 응답은 유지합니다. 화면은 새 선택사항인 ?summary=true로 목록을 조회하고 선택한 작업만 상세 조회합니다. 진행 중 폴링은 이전 요청이 끝난 뒤 다음 요청을 예약합니다.
-- .github/workflows/verify.yml은 Windows의 최소/현재 런타임 조합에서 오프라인 테스트·lint·빌드·npm 감사를 실행하도록 정의했습니다. 실제 GitHub 실행은 아직 하지 않았고 Commit·Push·배포 작업도 없습니다.
+- .github/workflows/verify.yml은 Windows의 최소/현재 런타임 조합에서 오프라인 테스트·lint·빌드·브라우저 검사·npm 감사를 실행합니다. 커밋별 결과는 [GitHub Actions](https://github.com/ssw12099/openSW_InstallONE_1team/actions)에서 확인하세요.
 
 브라우저 회귀 검사는 development에서 `.venv/Scripts/python.exe -X utf8 scripts/run_ui_smoke.py`로 실행합니다. 이미 설치된 Edge와 Node를 사용하며, 8765·9223 포트가 사용 중이면 기존 프로세스를 건드리지 않고 중단합니다. 전용 임시 DB·브라우저 프로필을 만들고 동기화·자동 로그인을 끈 뒤 검사합니다. 종료 시 자신이 생성한 브라우저와 서버만 정리하며, 탭·포트·계정 정보 개수 및 화면 검증 근거는 `runtime/ui-run-*/`에 남습니다. 이 폴더는 비공개 로컬 산출물이며 Git에 포함하지 않습니다.
+
+운영 서버와 다른 포트를 사용하려면 실행 전에 아래처럼 지정하세요. 지정한 포트가 사용 중이면 역시 중단합니다.
+
+```powershell
+$env:INSTALLONE_UI_PORT = '8877'
+$env:INSTALLONE_UI_CDP_PORT = '9333'
+.venv/Scripts/python.exe -X utf8 scripts/run_ui_smoke.py
+```
+
+Eclipse·Arduino의 portable 설치는 승인된 설치 또는 재사용 작업에서 시작 메뉴의 InstallONE 폴더에 바로가기를 만듭니다. 기존 다른 대상의 바로가기는 덮어쓰지 않습니다. 상태 재조회는 바로가기를 만들지 않으며 Windows 검색 색인의 즉시 반영까지 보장하지는 않습니다.
 
 기존 수동 `node ui-smoke.mjs [--live-ai]` 경로도 유지합니다. localhost:8765의 모의 실행 서버와 전용 디버깅 브라우저를 먼저 준비하고, **시험용 서버**의 임시 비밀번호를 `INSTALLONE_UI_PASSWORD` 환경변수로 전달해야 합니다. 운영 비밀번호를 시험에 사용하지 마세요. 자동 실행기는 임시 비밀번호를 직접 생성하고 처리하므로 별도 입력이 없습니다. 스크립트는 자신이 생성한 탭만 닫으며 빌린 브라우저 프로세스는 종료하지 않습니다. `INSTALLONE_UI_OUTPUT_DIR`로 결과 폴더를 지정할 수 있습니다.
 

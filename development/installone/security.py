@@ -9,8 +9,9 @@ import json
 import os
 from pathlib import Path
 import secrets
+import sqlite3
 import threading
-from time import monotonic
+from time import time
 
 
 @lru_cache(maxsize=1)
@@ -130,31 +131,83 @@ def protect_tree(path):
             protect_tree(child)
 
 
+@contextmanager
+def database_lock(path):
+    """The server and offline maintenance must hold the same OS lock."""
+    lock = open(str(path) + '.lock', 'a+b')
+    try:
+        if os.fstat(lock.fileno()).st_size == 0:
+            lock.write(b'1')
+            lock.flush()
+        lock.seek(0)
+        try:
+            if os.name == 'nt':
+                import msvcrt
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise RuntimeError('같은 기록을 사용하는 서버가 실행 중입니다. 먼저 종료해 주세요.') from None
+        yield
+    finally:
+        lock.close()
+
+
 class OperatorAuth:
     COOKIE = 'installone_session'
     LIFETIME = 8 * 60 * 60
 
     def __init__(self, path):
         self.path = Path(path)
-        self.sessions = {}
         self.lock = threading.Lock()
 
-    def configure(self, password):
+    def configure(self, password, *, initial=False):
         if not isinstance(password, str) or not 12 <= len(password) <= 128:
             raise ValueError('비밀번호는 12~128자로 입력하세요.')
         private_directory(self.path.parent)
+        if self.path.exists():
+            protect(self.path)
         salt = secrets.token_bytes(32)
         record = dict(salt=base64.b64encode(salt).decode(),
                       digest=hashlib.pbkdf2_hmac('sha256', password.encode(), salt, 600_000).hex())
         temporary = self.path.with_name('operator-' + secrets.token_hex(16) + '.tmp')
-        with temporary.open('x', encoding='utf-8') as stream:
-            protect(temporary)
-            json.dump(record, stream)
-            stream.flush()
-            os.fsync(stream.fileno())
-        temporary.replace(self.path)
-        with self.lock:
-            self.sessions.clear()
+        try:
+            with temporary.open('x', encoding='utf-8') as stream:
+                protect(temporary)
+                json.dump(record, stream)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if initial:
+                # Atomic create-if-absent: another first-run process must never be overwritten.
+                os.link(temporary, self.path)
+            else:
+                temporary.replace(self.path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    @contextmanager
+    def session_store(self):
+        private_directory(self.path.parent)
+        path = self.path.with_name('operator-sessions.sqlite3')
+        if path.exists():
+            protect(path)
+        db = sqlite3.connect(path, timeout=15)
+        try:
+            protect(path)
+            db.execute('CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, issued REAL NOT NULL, expires REAL NOT NULL, revision TEXT NOT NULL)')
+            db.execute('BEGIN IMMEDIATE')
+            yield db
+            db.commit()
+        finally:
+            db.close()
+
+    def credential_revision(self):
+        return hashlib.sha256(self.path.read_bytes()).hexdigest() if self.path.is_file() else None
+
+    @staticmethod
+    def session_key(session):
+        return hashlib.sha256(session.encode()).hexdigest()
 
     def login(self, password):
         if not self.path.is_file():
@@ -165,23 +218,28 @@ class OperatorAuth:
         if not hmac.compare_digest(value, record['digest']):
             return None
         session = secrets.token_urlsafe(32)
-        with self.lock:
+        with self.session_store() as db:
             if revision != self.path.read_bytes():
                 return None
-            self.sessions = {key: expiry for key, expiry in self.sessions.items() if expiry[0] > monotonic()}
-            if len(self.sessions) >= 8:
-                del self.sessions[next(iter(self.sessions))]
-            self.sessions[session] = (monotonic() + self.LIFETIME, revision)
+            current = time()
+            digest = hashlib.sha256(revision).hexdigest()
+            db.execute('DELETE FROM sessions WHERE expires<=? OR issued>? OR revision<>?', (current, current, digest))
+            db.execute('DELETE FROM sessions WHERE token IN (SELECT token FROM sessions ORDER BY issued DESC LIMIT -1 OFFSET 7)')
+            db.execute('INSERT INTO sessions VALUES (?,?,?,?)', (self.session_key(session), current, current + self.LIFETIME, digest))
         return session
 
     def authenticated(self, session):
-        with self.lock:
-            expiry, revision = self.sessions.get(session, (0, None))
-            if expiry <= monotonic() or not self.path.is_file() or revision != self.path.read_bytes():
-                self.sessions.pop(session, None)
+        if not isinstance(session, str) or len(session) != 43 or not self.path.is_file():
+            return False
+        with self.session_store() as db:
+            current = time()
+            revision = self.credential_revision()
+            if revision is None:
                 return False
-            return True
+            db.execute('DELETE FROM sessions WHERE expires<=? OR issued>? OR revision<>?', (current, current, revision))
+            return db.execute('SELECT 1 FROM sessions WHERE token=?', (self.session_key(session),)).fetchone() is not None
 
     def logout(self, session):
-        with self.lock:
-            self.sessions.pop(session, None)
+        if isinstance(session, str):
+            with self.session_store() as db:
+                db.execute('DELETE FROM sessions WHERE token=?', (self.session_key(session),))

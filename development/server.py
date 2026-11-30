@@ -2,10 +2,32 @@
 import argparse
 import getpass
 from pathlib import Path
+import secrets
+import threading
+import webbrowser
 import uvicorn
 from installone.settings import ROOT, Settings
 from installone.security import OperatorAuth, protect, protect_tree
 from installone.web import create_app
+
+
+def build_server(db_path, ai='mock', executor='mock', port=8765):
+    db_path = Path(db_path).resolve()
+    if not db_path.is_relative_to((ROOT / 'runtime').resolve()):
+        raise ValueError('기록 파일은 development/runtime 안에 있어야 합니다.')
+    settings = Settings(ai, executor)
+    if executor == 'ssh' or ai == 'haigpt':
+        # The executable code and its dependencies are part of the credential trust boundary.
+        protect_tree(ROOT)
+        if executor == 'ssh':
+            for entry in settings.credentials().values():
+                for field in ('identity_file', 'known_hosts'):
+                    protect(Path(entry[field]))
+    setup_token = secrets.token_urlsafe(32) if not (db_path.parent / 'operator.json').is_file() else None
+    app = create_app(db_path, settings, setup_token=setup_token)
+    server = uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=port, proxy_headers=False, access_log=False))
+    url = f'http://127.0.0.1:{port}/' + ('#setup=' + setup_token if setup_token else '')
+    return server, url
 
 
 if __name__ == '__main__':
@@ -15,6 +37,7 @@ if __name__ == '__main__':
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument('--db')
     parser.add_argument('--setup-admin', action='store_true', help='담당자 비밀번호 설정 또는 재설정 후 종료')
+    parser.add_argument('--open-browser', action='store_true', help='서버 준비 후 관리 화면 열기')
     args = parser.parse_args()
     db_path = Path(args.db) if args.db else ROOT / 'runtime' / f'{args.executor}.sqlite3'
     db_path = db_path.resolve()
@@ -27,17 +50,18 @@ if __name__ == '__main__':
         OperatorAuth(db_path.parent / 'operator.json').configure(password)
         print('설정 완료. 실행 중인 서버가 있다면 재시작하세요.')
         raise SystemExit(0)
-    if not (db_path.parent / 'operator.json').is_file():
-        raise SystemExit('먼저 같은 --db 옵션으로 server.py --setup-admin을 실행하세요.')
-    if args.executor == 'ssh' or args.ai == 'haigpt':
-        # The executable code and its dependencies are part of the credential trust boundary.
-        protect_tree(ROOT)
-        protect_tree(db_path.parent)
-        if args.executor == 'ssh':
-            for entry in Settings(args.ai, args.executor).credentials().values():
-                for field in ('identity_file', 'known_hosts'):
-                    protect(Path(entry[field]))
+    server, dashboard_url = build_server(db_path, args.ai, args.executor, args.port)
     print(f'InstallONE localhost: ai={args.ai}, executor={args.executor}; Ctrl+C로 종료', flush=True)
-    app = create_app(db_path, Settings(args.ai, args.executor))
     print(f'접속: http://127.0.0.1:{args.port}', flush=True)
-    uvicorn.run(app, host='127.0.0.1', port=args.port, proxy_headers=False, access_log=False)
+    stopped = threading.Event()
+    def open_ready():
+        while not stopped.wait(.2):
+            if server.started:
+                webbrowser.open(dashboard_url)
+                return
+    if '#setup=' in dashboard_url or args.open_browser:
+        threading.Thread(target=open_ready, daemon=True).start()
+    try:
+        server.run()
+    finally:
+        stopped.set()

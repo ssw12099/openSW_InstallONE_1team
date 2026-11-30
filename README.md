@@ -3,7 +3,9 @@
 오픈소스SW의 이해 기말 대체 프로젝트 — 실습실 개발환경 설치 서비스.
 팀원: 소선웅, 강건우, 지재헌, 신정빈.
 
-> 현재 브랜치에는 InstallONE 통합 개발판이 있습니다. [실행 방법·검증 상태](development/README.md)를 먼저 확인하세요. 실제 Windows 설치와 학생 계정 사용은 아직 검증 중이며, 아래 팀 협업 규칙은 그대로 유지합니다.
+> 통합판은 **`integration/fr01` 브랜치**에 있습니다. Windows에서 Python 3.11 이상과 Node.js(22.13 이상인 22 계열 또는 24 이상)를 준비한 뒤, 이 브랜치를 내려받아 `development/Prepare.cmd` → `development/InstallONE.cmd` 순서로 실행하세요. 체험 모드는 API 키나 실습실 PC 없이 사용할 수 있습니다.
+>
+> [처음 실행·노트북 이전 안내](development/OPERATIONS.md) · [상세 실행 방법·검증 범위](development/README.md). GitHub 소스 ZIP과 빌드된 배포 ZIP은 다릅니다. 기존 작업 기록·개인 설정·접속 키·VM은 Git에 포함되지 않습니다. 아래 팀 협업 규칙은 그대로 유지합니다.
 
 ## 개발은 각자, 협업 기록은 공통
 - `development/`: 각자 자기 프로토타입 브랜치에서 자유롭게 구성합니다. 내부 폴더·파일·실행 방법은 개발자가 정합니다.

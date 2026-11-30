@@ -61,16 +61,63 @@
 .history-detail { min-width: 0; }
 .history-detail h2 { overflow-wrap: anywhere; }
 .history-detail-date { font-size: 13px; color: #5c6b83; margin-bottom: 16px; }
+.history-detail .section-icon.attention { background: #fff0e4; color: #98440e; }
+.history-help { margin: 20px 0 24px; padding: 22px; border: 1px solid #ccd8fb; border-radius: 12px; background: #f4f7ff; }
+.history-help-copy h3 { margin: 0 0 6px; font-size: 17px; color: #263e70; }
+.history-help-copy p { margin: 0 0 16px; font-size: 14px; line-height: 1.7; color: #526486; }
+.history-help-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.history-help .primary-button { min-height: 46px; padding: 12px 18px; font-size: 14px; }
+@media(max-width:760px) { .history-help { padding: 18px; } .history-help .primary-button { width: 100%; } }
 .history-detail .result-card p { color: #53647e; font-size: 13px; }
 .history-detail .saved-chat { border-top: 1px solid #e3e8f1; padding-top: 18px; margin: 22px 0 0; }
 .history-detail .saved-chat summary { font-weight: 600; color: #486291; }
 @media(max-width:1050px) and (min-width:761px) { .history-layout { grid-template-columns: 285px minmax(0, 1fr); gap: 18px; } .history-sidebar { padding: 14px; } }
 @media(max-width:760px) { .history-sidebar { position: static; max-height: none; padding: 16px; } .history-records { max-height: 300px; } .history-detail .panel-heading h2 { flex: 1; } }
 /* Authentication lives outside App so session expiry clears all loaded management data. */
-.operator-bar { display: flex; gap: 1rem; justify-content: flex-end; align-items: center; padding: .6rem 4%; background: #fff; border-bottom: 1px solid #e0e6f0; }
+.topbar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 24px; height: auto; min-height: 78px; }
+.topbar nav { min-height: 78px; height: auto; justify-self: center; gap: 22px; }
+.topbar-actions, .operator-controls { display: flex; align-items: center; gap: 10px; }
+.topbar-actions { gap: 18px; }
+.operator-identity { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px; border-radius: 999px; background: #f1f5fd; color: #526686; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.operator-identity svg { color: #6382c5; }
+.operator-logout { min-height: 34px; padding: 6px 11px; border-color: #e4eaf3; font-size: 12px; color: #64748b; }
+.operator-error { padding: 10px 20px; background: #fff3f3; text-align: center; color: #b42318; font-size: 13px; overflow-wrap: anywhere; }
+.program-grid { gap: 24px; }
+.program-card { padding: 24px; gap: 16px; }
+.program-card > div { min-width: 0; }
+.program-card h3 { margin-bottom: 4px; }
+.program-card small { margin-top: 4px; }
+.program-tags { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
+.program-tags .tag { margin-top: 0; padding: 3px 8px; }
+@media(max-width:1100px) {
+  .topbar { grid-template-columns: minmax(0, 1fr) auto; padding-top: 14px; gap: 8px 20px; }
+  .topbar-actions { grid-column: 2; grid-row: 1; }
+  .topbar .environment { display: none; }
+  .topbar nav { grid-column: 1 / -1; grid-row: 2; min-height: 46px; justify-self: stretch; justify-content: center; gap: 36px; margin-top: 0; }
+}
+@media(max-width:760px) {
+  .topbar { padding-inline: 20px; gap: 8px 12px; }
+  .topbar nav { justify-content: space-between; gap: 0; }
+  .program-card { padding: 20px; }
+  .program-grid { gap: 20px; }
+}
+@media(max-width:480px) {
+  .operator-identity { display: none; }
+  .operator-logout { padding-inline: 9px; }
+  .topbar nav { min-height: 60px; }
+}
 .operator-login { max-width: 540px; margin: 12vh auto; padding: 1rem; }
 .operator-login .panel { padding: 2rem; }
 .operator-login h1 { font-size: 2rem; }
 .operator-login form { display: grid; gap: 1rem; margin-top: 2rem; }
 .operator-login input { width: 100%; }
 .operator-login [role="alert"] { color: #b42318; }
+.operator-account { min-height: 34px; padding: 6px 11px; font-size: 12px; }
+.operator-dialog { width: min(500px, calc(100% - 32px)); max-height: 90vh; overflow-y: auto; padding: 28px; border: 1px solid #dde5f4; border-radius: 20px; color: #263955; box-shadow: 0 20px 80px #1c315e30; }
+.operator-dialog::backdrop { background: #15274670; }
+.operator-dialog form { display: grid; gap: 12px; margin-top: 20px; }
+.operator-dialog input { width: 100%; }
+.operator-dialog [role="alert"] { color: #b42318; }
+.password-visibility { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.password-visibility input { width: 18px; height: 18px; margin: 0; }
+.password-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 12px; margin-top: 10px; }

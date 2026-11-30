@@ -10,7 +10,7 @@ import Labs from './components/Labs';
 import LabCreate from './components/LabCreate';
 import './App.css';
 
-export default function App() {
+export default function App({ operatorControls }) {
   const [catalog, setCatalog] = useState(null);
   const [jobs, setJobs] = useState([]);
   const [jobDetail, setJobDetail] = useState(null);
@@ -156,7 +156,7 @@ export default function App() {
   return <div className="app">
     <header className="topbar"><a className="brand" href="#" onClick={e => { e.preventDefault(); setPage('install'); }}><span className="brand-icon"><Layers size={22}/></span>Install<span>ONE</span></a>
       <nav aria-label="주 메뉴">{pages.filter(([id]) => id !== 'labs').map(([id, title, Icon]) => <button key={id} className={page === id ? 'active' : ''} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}><Icon size={17}/>{title}</button>)}</nav>
-      <span className="environment"><span className="dot"/>{mock ? catalog?.server.ai === 'haigpt' ? '실제 AI · 설치 체험' : '체험 모드' : '로컬 테스트'}</span></header>
+      <div className="topbar-actions"><span className="environment"><span className="dot"/>{mock ? catalog?.server.ai === 'haigpt' ? '실제 AI · 설치 체험' : '체험 모드' : '로컬 테스트'}</span>{operatorControls}</div></header>
     <main className="main">
       <div className="mode-note">{!catalog ? '관리 화면에 연결하고 있습니다.' : mock ? '체험 모드에서는 실제 PC에 설치하지 않습니다.' : '승인된 테스트 PC에 설치합니다. 학생 계정 사용은 별도로 확인해 주세요.'}
         {catalog?.server.ai === 'mock' ? <span> · 요청 해석도 모의 동작입니다.</span> : catalog && <><span> · 요청은 실제 HaiGPT가 해석합니다.</span><button className="text-button ai-check" disabled={busy} onClick={() => run(async () => setAIStatus(await api('/ai/check', {})))}>AI 연결 확인</button></>}
@@ -177,8 +177,8 @@ export default function App() {
         {page === 'history' && <History key={lab} archived={archived} conversations={conversations.filter(c => c.lab_id === lab)} onResume={record => run(() => resumeConversation(record))} jobs={labJobs} detail={jobDetail} selected={selected} setSelected={setSelected} busy={busy} run={run} refresh={refresh} onDiscuss={(job, text) => run(() => discussJob(job, text))}/>}
         {page === 'pcs' && lab && !archived && <Admin key={lab} catalog={catalog} lab={lab} devices={devices} busy={busy} run={run} refresh={refreshCatalog} onManageLabs={() => setPage('labs')}/>}
         {page === 'labs' && <Labs onAdd={() => setPage('pcs')} catalog={catalog} busy={busy} run={run} refresh={refreshCatalog} onManage={async id => { await selectLab(id); setPage('pcs'); }} onRemoved={async id => { if (id === lab) await selectLab(''); }}/>}
-        {page === 'programs' && <Programs key={lab} catalog={catalog} devices={devices} busy={busy} run={run} refresh={refresh}/>}
-        <footer><span>InstallONE · 실습실을 준비하는 더 쉬운 방법</span><details><summary>개발 환경 정보</summary><p>localhost 전용 · 로그인 미구현<br/>해석 {catalog.server.ai} / 실행 {catalog.server.executor}<br/>소스 {catalog.server.source_sha256.slice(0,12)}</p></details></footer>
+        {page === 'programs' && <Programs key={lab} catalog={catalog} devices={devices} busy={busy} run={run} refresh={refresh} onPCs={() => setPage('pcs')} onInstall={() => setPage('install')}/>}
+        <footer><span>InstallONE · 실습실을 준비하는 더 쉬운 방법</span><details><summary>개발 환경 정보</summary><p>localhost 전용 · 담당자 로그인 8시간 유지<br/>해석 {catalog.server.ai} / 실행 {catalog.server.executor}<br/>소스 {catalog.server.source_sha256.slice(0,12)}</p></details></footer>
       </>}
     </main>
   </div>;

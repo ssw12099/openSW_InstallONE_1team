@@ -9,6 +9,14 @@ MOCK_PACKAGES = [('Git', 'Git.Git', '2.49.0'), ('Visual Studio Code', 'Microsoft
                  ('7-Zip', '7zip.7zip', '24.09'), ('VLC media player', 'VideoLAN.VLC', '3.0.21')]
 AI_TEXT_LIMIT = 6000
 
+# SHA256-verified official MSI properties; see OPERATIONS.md. Never infer numeric equivalence.
+# shortcut: only reviewed releases are mapped; add evidence before supporting another mismatch.
+WINGET_MSI_RELEASES = {
+    'EclipseAdoptium.Temurin.21.JDK@21.0.13.102': {
+        'version': '21.0.13.10002', 'product_code': '{EDA66F05-1E77-48BF-96D1-D74358434223}', 'scope': 'machine',
+    },
+}
+
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
@@ -87,6 +95,23 @@ def winget_profile(body, mode):
                 verification='package_inventory', student_verified=False)
 
 
+def default_programs(mode='ssh'):
+    # Fixed, reviewed WinGet releases; startup never searches or installs on a PC.
+    items = [
+        ('Git', 'Git.Git', '2.56.1', ['깃', 'git']),
+        ('Visual Studio Code', 'Microsoft.VisualStudioCode', '1.148.0', ['VS Code', 'VSCode', '브이에스코드', '비주얼 스튜디오 코드']),
+        ('Eclipse (JDK 21)', 'EclipseFoundation.Eclipse.Java', '2026-09', ['이클립스', 'Eclipse', 'Eclipse JDK 21']),
+        ('Arduino IDE', 'ArduinoSA.IDE.stable', '2.3.11', ['아두이노', 'Arduino']),
+    ]
+    profiles = [dict(winget_profile(ProgramInput(name=n, package_id=p, version=v, scope='machine', aliases=a), mode),
+                     builtin=True) for n, p, v, a in items]
+    eclipse = profiles[2]
+    eclipse['dependencies'] = [winget_profile(ProgramInput(name='Eclipse Temurin JDK 21',
+        package_id='EclipseAdoptium.Temurin.21.JDK', version='21.0.13.102', scope='machine'), mode)]
+    eclipse['reuse'] = 'JDK 21과 Eclipse 각각의 패키지 ID·고정 버전·설치 범위 확인. IDE 실행·프로젝트 JDK 선택은 별도 확인.'
+    return profiles
+
+
 class PackageSearch(StrictModel):
     device_id: str
     query: str = Field(min_length=2, max_length=80)
@@ -106,8 +131,16 @@ class AIResult(StrictModel):
     profile: str = Field(max_length=120)
     version: str = Field(max_length=64)
     scope: str = Field(max_length=30)
-    question: str = Field(max_length=AI_TEXT_LIMIT)
+    question: str = Field(max_length=AI_TEXT_LIMIT,
+                          description='사용자에게 표시할 답변. status가 answer이면 반드시 실제 답변 내용을 채운다.')
     unsupported: list[str] = Field(max_length=20)
+
+    @field_validator('question')
+    @classmethod
+    def answer_has_content(cls, value, info):
+        if info.data.get('status') == 'answer' and not value.strip():
+            raise ValueError('답변 내용이 비어 있습니다.')
+        return value
 
 
 class Turn(StrictModel):

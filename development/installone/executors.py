@@ -8,7 +8,16 @@ import re
 import socket
 import subprocess
 from .settings import ROOT
-from .models import MOCK_PACKAGES, ProgramInput
+from .models import MOCK_PACKAGES, ProgramInput, WINGET_MSI_RELEASES
+
+
+VERIFICATION_MESSAGES = {
+    'version_mismatch': '요청 버전과 설치 목록에서 조회한 버전이 다릅니다. 표기 차이인지 다른 버전인지는 아직 확인되지 않았습니다.',
+    'inventory_missing': '설치 요청 후 설치 목록에서 해당 패키지를 찾지 못했습니다.',
+    'inventory_ambiguous': '설치 목록에 같은 패키지가 여러 개 있어 하나의 설치로 확인할 수 없습니다.',
+    'scope_unverified': '설치 목록 버전은 확인했지만 요청한 사용자 범위의 제품 코드·버전을 확인하지 못했습니다. 잘못된 범위에 설치됐다는 뜻은 아닙니다.',
+    'shortcut_failed': '설치는 확인했지만 시작 메뉴 바로가기를 준비하지 못했습니다. 기존 바로가기와 설치 경로를 확인하세요.',
+}
 
 
 class MockExecutor:
@@ -71,6 +80,11 @@ class SSHExecutor:
         is_winget = profile.get('engine') == 'winget'
         keys = ('version', 'scope', 'package_id', 'query') if is_winget else ('version', 'scope', 'target', 'source')
         config = {key: profile[key] for key in keys if key in profile}
+        release = WINGET_MSI_RELEASES.get(f"{profile.get('package_id')}@{profile.get('version')}") if is_winget else None
+        if release and release['scope'] != profile['scope']:
+            release = None
+        if release:
+            config['msi_release'] = release
         config.update(device_uuid=device['device_uuid'], action=action)
         encoded_config = base64.b64encode(json.dumps(config).encode()).decode()
         script = "$config = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encoded_config + "')) | ConvertFrom-Json\n"
@@ -121,19 +135,36 @@ class SSHExecutor:
                 if exit_code is not None and (type(exit_code) is not int or exit_code != 0):
                     return {'status': 'verification_failed'}
                 if is_winget:
-                    if (value.get('version') != profile['version'] or value.get('package_id') != profile['package_id']
+                    versions = (profile['version'], release['version']) if release else (profile['version'],)
+                    if (value.get('version') not in versions or value.get('package_id') != profile['package_id']
                             or value.get('verification') != 'package_inventory' or value.get('scope') != profile['scope']
                             or value.get('student_verified') is not False):
                         return {'status': 'verification_failed'}
                     if value.get('scope_verified') is not True:
-                        return {'status': 'verification_failed', 'reason': 'scope_unverified', 'scope_verified': False,
-                                'message': '설치 목록은 있지만 요청한 사용자 범위의 제품 코드·정확한 버전이 확인되지 않았습니다. 관리자 점검이 필요합니다.'}
+                        value.update(status='verification_failed', reason='scope_unverified', scope_verified=False)
+                    elif release and value.get('product_code') != release['product_code']:
+                        return {'status': 'verification_failed'}
                 elif (value.get('version') != profile['version'] or value.get('example') != '42'
                         or not isinstance(value.get('pip'), str) or not re.fullmatch(r'\d+(?:\.\d+){1,3}', value['pip'])
                         or value.get('scope') != profile['scope'] or value.get('student_verified') is not False):
                     return {'status': 'verification_failed'}
-            return {key: value[key] for key in ('status', 'device_uuid', 'package_id', 'version', 'example', 'pip', 'scope',
+            result = {key: value[key] for key in ('status', 'device_uuid', 'package_id', 'version', 'example', 'pip', 'scope',
                     'verification', 'scope_verified', 'student_verified', 'installer_exit_code') if key in value}
+            if release and value['status'] in ('verified', 'installed', 'reused'):
+                result.update(expected_version=profile['version'], version_mapping_verified=True)
+            if is_winget and value['status'] in ('invalid', 'verification_failed'):
+                version = value.get('version', '')
+                if not isinstance(version, str) or (version and not re.fullmatch(r'[0-9][0-9A-Za-z._+-]{0,63}', version)):
+                    return {'status': 'unknown'}
+                reason = value.get('reason')
+                if isinstance(reason, str) and reason in VERIFICATION_MESSAGES:
+                    if (value.get('package_id') != profile['package_id'] or value.get('scope') != profile['scope']
+                            or value.get('verification') != 'package_inventory'):
+                        return {'status': 'verification_failed'}
+                    result.update(reason=reason, expected_version=profile['version'], message=VERIFICATION_MESSAGES[reason])
+                    if reason == 'version_mismatch':
+                        result['message'] += f" 요청: {profile['version']} / 조회: {version or '미확인'}."
+            return result
         except (subprocess.TimeoutExpired, OSError, ValueError, TypeError):
             return {'status': 'unknown'}
 
@@ -156,6 +187,8 @@ class SSHExecutor:
         return {**value, 'message': labels.get(value['status'], '연결/준비 상태 미확인. 네트워크·서비스·정책을 점검하세요. 전원 상태는 단정할 수 없습니다.')}
 
     def run(self, device, profile, emit):
+        if profile.get('dependencies'):
+            return self.bundle(device, profile, emit)
         emit('connection', 'SSH 인증·장치 식별·권한 확인 (최대 45초)')
         ready = self.readiness(device, profile)
         if ready['status'] != 'ready':
@@ -164,13 +197,14 @@ class SSHExecutor:
         checks = '패키지 ID·설치 목록 버전' if profile.get('engine') == 'winget' else '버전·예제 42·pip'
         emit('preflight', '기존 ' + checks + ' 확인 (최대 45초)')
         probe = self.call(device, profile, 'probe')
-        if probe['status'] == 'verified':
+        portable_shortcut = profile.get('package_id') in ('EclipseFoundation.Eclipse.Java', 'ArduinoSA.IDE.stable')
+        if probe['status'] == 'verified' and not portable_shortcut:
             return {**probe, 'status': 'reused', 'message': '기존 설치 재사용. ' + checks + ' 확인. 학생 계정 사용은 별도 확인.'}
         if probe['status'] in ('invalid', 'verification_failed'):
             return {**probe, 'status': 'verification_failed', 'message': probe.get('message', '기존 전용 경로 검증 실패. 덮어쓰지 않았습니다.')}
-        if probe['status'] != 'missing':
+        if probe['status'] != 'missing' and not (probe['status'] == 'verified' and portable_shortcut):
             return {'status': 'needs_review', 'reason': probe['status'], 'message': '기존 설치 상태 불명. 설치 명령을 보내지 않았습니다.'}
-        emit('install', '등록한 출처에서 다운로드·설치 요청 (최대 900초, 세부 진행률 미수집)')
+        emit('install', '기존 설치 확인 및 시작 메뉴 준비' if probe['status'] == 'verified' else '등록한 출처에서 다운로드·설치 요청 (최대 900초, 세부 진행률 미수집)')
         result = self.call(device, profile, 'install', timeout=900)
         emit('verification', checks + ' 결과 확인')
         if result['status'] == 'reboot_required':
@@ -183,6 +217,8 @@ class SSHExecutor:
         return self.reconcile(device, profile, emit)
 
     def reconcile(self, device, profile, emit):
+        if profile.get('dependencies'):
+            return self.bundle(device, profile, emit, review=True)
         result = self.call(device, profile, 'probe')
         if result['status'] == 'verified':
             return {**result, 'status': 'verified_after_review', 'message': '별도 조회에서 검증 완료. 신규/재사용 구분은 미확정.'}
@@ -191,3 +227,28 @@ class SSHExecutor:
         if result['status'] in ('invalid', 'verification_failed'):
             return {**result, 'status': 'verification_failed', 'message': result.get('message', '진행 표시 없음, 기존 설치 검증 실패. 관리자 점검 필요.')}
         return {'status': 'needs_review', 'reason': result['status'], 'message': '설치 진행 또는 상태 불명. 잠금 유지. VM에서 진행 표시와 프로세스를 확인하세요.'}
+
+    def bundle(self, device, profile, emit, review=False):
+        main = {k: v for k, v in profile.items() if k != 'dependencies'}
+        components = []
+        success = {'installed', 'reused', 'verified_after_review'}
+        for part in [*profile['dependencies'], main]:
+            def report(stage, message):
+                emit(stage, part['name'] + ': ' + message)
+            result = self.reconcile(device, part, report) if review else self.run(device, part, report)
+            components.append({**result, 'name': part['name'], 'package_id': part['package_id']})
+            if not review and result['status'] not in success:
+                return {'status': result['status'], 'reason': result.get('reason', result['status']),
+                        'components': components, 'message': part['name'] + ': ' + result['message']}
+        # Reconciliation checks every component before releasing the device lock.
+        failed = [c for c in components if c['status'] not in success]
+        if failed:
+            result = next((c for c in failed if c['status'] == 'needs_review'), failed[0])
+            return {'status': result['status'], 'reason': result.get('reason', result['status']),
+                    'components': components, 'message': result['name'] + ': ' + result['message']}
+        status = ('verified_after_review' if review or any(c['status'] == 'verified_after_review' for c in components)
+                  else 'installed' if any(c['status'] == 'installed' for c in components) else 'reused')
+        return dict(status=status, version=profile['version'], package_id=profile['package_id'],
+                    verification='package_inventory', scope=profile['scope'], scope_verified=True,
+                    student_verified=False, components=components,
+                    message='JDK 21과 Eclipse의 설치 목록·버전·범위 확인. IDE 실행과 프로젝트 JDK 선택은 별도 확인.')

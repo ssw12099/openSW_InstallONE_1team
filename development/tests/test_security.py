@@ -48,13 +48,11 @@ class AccessTests(unittest.TestCase):
         headers = {'X-InstallONE-Token': catalog.json()['token']}
         self.assertEqual(self.client.post('/api/labs', json={'name':'allowed'}, headers=headers).status_code, 200)
 
-    def test_restart_revokes_sessions_and_invalidates_old_post_token(self):
+    def test_restart_preserves_sessions_but_invalidates_old_post_token(self):
         old_token = self.login().json()['token']
         other = create_app(self.root / 'other-db', Settings(env_path=self.root / '.env'))
         with TestClient(other, base_url='http://127.0.0.1') as client:
             client.cookies.update(self.client.cookies)
-            self.assertEqual(client.get('/api/catalog').status_code, 401)
-            login(client)
             self.assertEqual(client.get('/api/catalog').status_code, 200)
             self.assertEqual(client.post('/api/labs', json={'name':'old token'},
                 headers={'X-InstallONE-Token':old_token}).status_code, 403)
@@ -147,7 +145,7 @@ class AccessTests(unittest.TestCase):
 
     def test_expired_session_and_login_rate_limit(self):
         self.login()
-        with patch('installone.security.monotonic', return_value=10**15):
+        with patch('installone.security.time', return_value=10**15):
             self.assertEqual(self.client.get('/api/catalog').status_code, 401)
         token = self.client.get('/api/auth/status').json()['token']
         for _ in range(4):

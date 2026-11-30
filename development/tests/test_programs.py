@@ -18,11 +18,11 @@ from unittest.mock import Mock, patch
 import uuid
 import zipfile
 from fastapi.testclient import TestClient
-from installone.models import Device, ProgramInput, winget_profile
+from installone.models import Device, ProgramInput, winget_profile, default_programs
 from installone.onboarding import Enrollment, EnrollmentInput, enroll, kit
 from installone.executors import SSHExecutor
 from installone.settings import Settings
-from installone.storage import Store
+from installone.storage import Store, dump
 from installone.web import create_app
 
 
@@ -55,6 +55,35 @@ class ProgramTests(unittest.TestCase):
         item = self.post('/programs/search', {'device_id':self.catalog['devices'][0]['id'], 'query':query})['items'][0]
         body = dict(name=item['name'], package_id=item['package_id'], version=item['versions'][0], scope='machine', aliases=['깃'] if query == 'Git' else [])
         return self.post('/programs', body), body
+
+    def test_defaults_are_available_without_search_or_registration(self):
+        self.assertEqual(len(self.catalog['profiles']), 5)
+        for name, identifier in [('깃', 'Git.Git'), ('VS Code', 'Microsoft.VisualStudioCode'),
+                                  ('이클립스', 'EclipseFoundation.Eclipse.Java'), ('아두이노', 'ArduinoSA.IDE.stable')]:
+            with self.subTest(name=name):
+                response = self.post('/conversations/turn', {'text':f'1번 PC에 {name} 설치해줘', 'lab_id':'demo'})
+                self.assertEqual(response['status'], 'ready')
+                self.assertEqual(response['plan']['profile']['package_id'], identifier)
+        eclipse = next(p for p in self.catalog['profiles'] if p.get('package_id') == 'EclipseFoundation.Eclipse.Java')
+        self.assertEqual(eclipse['dependencies'][0]['package_id'], 'EclipseAdoptium.Temurin.21.JDK')
+        self.assertTrue(eclipse['dependencies'][0]['version'].startswith('21.'))
+
+    def test_default_migration_preserves_existing_settings_and_is_idempotent(self):
+        path = self.root/'existing.sqlite3'
+        store = Store(path)
+        with store.connect(write=True) as db:
+            custom = winget_profile(ProgramInput(name='수업용 Git', package_id='Git.Git', version='2.55.0', scope='remote_user'), 'ssh')
+            db.execute('UPDATE profiles SET data=?, revision=7 WHERE id=?', (dump(custom), custom['id']))
+            db.execute("DELETE FROM profiles WHERE id='winget:ArduinoSA.IDE.stable'")
+            before = db.execute("SELECT data,revision FROM profiles WHERE id='python-lab'").fetchone()
+            python_before = tuple(before)
+        catalog = Store(path).catalog()
+        self.assertEqual(len(catalog['profiles']), 5)
+        self.assertEqual(next(p for p in catalog['profiles'] if p['id'] == custom['id']), {**custom, 'revision':7})
+        self.assertEqual(Store(path).catalog(), catalog)
+        with store.connect() as db:
+            self.assertEqual(tuple(db.execute("SELECT data,revision FROM profiles WHERE id='python-lab'").fetchone()), python_before)
+        self.assertTrue(all(p.get('catalog_mode') == 'mock' for p in Store(self.root/'db').catalog()['profiles'] if p.get('engine') == 'winget'))
 
     def test_dynamic_program_plan_and_registry_revision(self):
         profile, body = self.register()
@@ -345,20 +374,124 @@ class WingetBoundaryTests(unittest.TestCase):
         self.runner.return_value=subprocess.CompletedProcess([],0,json.dumps(payload),'')
         with self.assertRaises(ValueError): self.engine.search(self.device,'Git')
 
+    def test_reviewed_msi_version_requires_exact_release_identity_and_scope(self):
+        jdk = default_programs()[2]['dependencies'][0]
+        code = '{EDA66F05-1E77-48BF-96D1-D74358434223}'
+        payload = self.payload(package_id=jdk['package_id'], version='21.0.13.10002', product_code=code)
+        for inventory_version in ('21.0.13.10002', '21.0.13.102'):
+            self.runner.return_value = subprocess.CompletedProcess([], 0, json.dumps({**payload, 'version':inventory_version}), '')
+            result = self.engine.call(self.device, jdk, 'probe')
+            self.assertEqual(result['status'], 'verified')
+            self.assertEqual(result['version'], inventory_version)
+            self.assertEqual(result['expected_version'], '21.0.13.102')
+            self.assertIs(result['version_mapping_verified'], True)
+            self.assertNotIn('product_code', result)
+            self.assertLess(len(self.runner.call_args.args[0][-1]), 8000)
+        for change in ({'version':'21.0.13.1'}, {'version':'21.0.13.10003'}, {'product_code':None},
+                       {'product_code':'{00000000-0000-0000-0000-000000000000}'}, {'scope_verified':False},
+                       {'scope':'remote_user'}, {'package_id':'Other.JDK'}, {'verification':'python_runtime'}):
+            with self.subTest(change=change):
+                self.runner.return_value = subprocess.CompletedProcess([], 0, json.dumps({**payload, **change, 'version_mapping_verified':True}), '')
+                result = self.engine.call(self.device, jdk, 'probe')
+                self.assertEqual(result['status'], 'verification_failed')
+                self.assertNotIn('version_mapping_verified', result)
+        for change in ({'version':'21.0.13.103'}, {'package_id':'Other.JDK'}, {'scope':'remote_user'}):
+            profile = {**jdk, **change}
+            self.runner.return_value = subprocess.CompletedProcess([], 0, json.dumps({**payload,
+                'package_id':profile['package_id'], 'scope':profile['scope'], 'version_mapping_verified':True}), '')
+            self.assertEqual(self.engine.call(self.device, profile, 'probe')['status'], 'verification_failed')
+        self.runner.return_value = subprocess.CompletedProcess([], 0, json.dumps(self.payload(version_mapping_verified=True)), '')
+        self.assertNotIn('version_mapping_verified', self.engine.call(self.device, self.profile, 'probe'))
+
     def test_existing_unknown_scope_does_not_satisfy_all_users(self):
         self.runner.side_effect=[subprocess.CompletedProcess([],0,json.dumps(p),'') for p in
                                  (dict(status='ready',device_uuid=self.device['device_uuid']), self.payload(scope_verified=False))]
         self.assertEqual(self.engine.run(self.device,self.profile,Mock())['status'],'verification_failed')
         self.assertEqual(self.runner.call_count,2)
 
+    def test_failed_inventory_preserves_only_bounded_diagnostics(self):
+        for status in ('invalid', 'verification_failed'):
+            payload = self.payload(status=status, version='2.50.0', reason='version_mismatch', expected_version='forged', raw_log='private')
+            payload.pop('scope_verified')
+            self.runner.return_value = subprocess.CompletedProcess([], 0, json.dumps(payload), '')
+            result = self.engine.call(self.device, self.profile, 'probe')
+            self.assertEqual(result['reason'], 'version_mismatch')
+            self.assertEqual(result['version'], '2.50.0')
+            self.assertEqual(result['expected_version'], self.profile['version'])
+            self.assertNotIn('scope_verified', result)
+            self.assertNotIn('raw_log', result)
+        for change in ({'version': '2.50\nprivate'}, {'version': ['2.50']}, {'package_id': 'Other.App'}, {'scope': 'remote_user'}):
+            self.runner.return_value = subprocess.CompletedProcess([], 0, json.dumps({**payload, **change}), '')
+            result = self.engine.call(self.device, self.profile, 'probe')
+            self.assertNotIn('reason', result)
+            self.assertNotIn('version', result)
+        self.runner.return_value = subprocess.CompletedProcess([], 0, json.dumps({**payload, 'reason': 'private details'}), '')
+        self.assertNotIn('reason', self.engine.call(self.device, self.profile, 'probe'))
+        self.runner.return_value = subprocess.CompletedProcess([], 0, json.dumps(self.payload(scope_verified=False)), '')
+        result = self.engine.call(self.device, self.profile, 'probe')
+        self.assertEqual(result['status'], 'verification_failed')
+        self.assertEqual(result['reason'], 'scope_unverified')
+        self.assertEqual(result['version'], self.profile['version'])
+        self.assertEqual(result['expected_version'], self.profile['version'])
+
     def test_reboot_requirement_retains_review_instead_of_success(self):
         self.engine.call=Mock(side_effect=[{'status':'ready'},{'status':'missing'},{'status':'reboot_required'}])
         self.assertEqual(self.engine.run(self.device,self.profile,Mock())['status'],'needs_review')
+
+    def test_portable_shortcut_repair_requires_install_action_and_reports_failure(self):
+        profile = winget_profile(ProgramInput(name='Arduino', package_id='ArduinoSA.IDE.stable',
+                                              version='2.3.11', scope='machine'), 'ssh')
+        for status in ('reused', 'verification_failed'):
+            self.engine.call = Mock(side_effect=[{'status':'ready'}, {'status':'verified'},
+                                                {'status':status, 'reason':'shortcut_failed'}])
+            result = self.engine.run(self.device, profile, Mock())
+            self.assertEqual(result['status'], status)
+            self.assertEqual([c.args[2] for c in self.engine.call.call_args_list], ['readiness', 'probe', 'install'])
+        self.engine.call = Mock(return_value={'status':'verified'})
+        self.assertEqual(self.engine.reconcile(self.device, profile, Mock())['status'], 'verified_after_review')
+        self.assertEqual([c.args[2] for c in self.engine.call.call_args_list], ['probe'])
+
+    def test_eclipse_bundle_stops_on_dependency_failure_and_never_reinstalls_on_review(self):
+        profile = default_programs()[2]
+        self.engine.call = Mock(side_effect=[{'status':'ready'}, {'status':'missing'}, {'status':'unknown'}, {'status':'busy'}])
+        result = self.engine.run(self.device, profile, Mock())
+        self.assertEqual(result['status'], 'needs_review')
+        self.assertEqual(len(result['components']), 1)
+        self.assertTrue(all(c.args[1]['package_id'] == 'EclipseAdoptium.Temurin.21.JDK' for c in self.engine.call.call_args_list))
+        self.engine.call = Mock(side_effect=[{'status':'missing'}, {'status':'busy'}])
+        result = self.engine.reconcile(self.device, profile, Mock())
+        self.assertEqual(result['status'], 'needs_review')
+        self.assertEqual(len(result['components']), 2)
+        self.assertEqual([c.args[2] for c in self.engine.call.call_args_list], ['probe', 'probe'])
+
+    def test_eclipse_bundle_requires_both_packages_and_preserves_partial_results(self):
+        profile = default_programs()[2]
+        for final, expected in [('verified','installed'), ('invalid','verification_failed')]:
+            with self.subTest(final=final):
+                responses = [{'status':'ready'}, {'status':'missing'}, {'status':'installed', 'version':'21.0.13.102'},
+                             {'status':'ready'}, {'status':final, 'version':'2026-09'}]
+                if final == 'verified':
+                    responses.append({'status':'reused', 'version':'2026-09'})
+                self.engine.call = Mock(side_effect=responses)
+                result = self.engine.run(self.device, profile, Mock())
+                self.assertEqual(result['status'], expected)
+                self.assertEqual(result['components'][0]['version'], '21.0.13.102')
+                self.assertEqual([c.args[1]['package_id'] for c in self.engine.call.call_args_list],
+                                 ['EclipseAdoptium.Temurin.21.JDK'] * 3 + ['EclipseFoundation.Eclipse.Java'] * (3 if final == 'verified' else 2))
+        for statuses, expected in [(('verified','verified'), 'reused'), (('verified','missing'), 'not_installed')]:
+            self.engine.call = Mock(side_effect=[{'status':s} for s in statuses])
+            result = self.engine.reconcile(self.device, profile, Mock())
+            self.assertEqual(result['status'], 'verified_after_review' if expected == 'reused' else expected)
 
     def test_connection_file_change_invalidates_fingerprint(self):
         before=self.engine.settings.fingerprint()
         Path(self.engine.settings.credentials()['lab']['known_hosts']).write_text('changed')
         self.assertNotEqual(before,self.engine.settings.fingerprint())
+
+    def test_reviewed_release_change_invalidates_pending_configuration(self):
+        before = self.engine.settings.fingerprint()
+        with patch.dict('installone.settings.WINGET_MSI_RELEASES', {}, clear=True):
+            self.assertNotEqual(before, self.engine.settings.fingerprint())
 
 
 if __name__ == '__main__': unittest.main()

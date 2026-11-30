@@ -69,3 +69,30 @@ test('expired session notifies the login gate and drops the old CSRF token', asy
     assert.deepEqual(events, [], 'A failed password must stay on the login form');
   } finally { globalThis.fetch = originalFetch; globalThis.window = originalWindow; }
 });
+
+test('server restart refreshes CSRF once, never retries an ambiguous or denied request', async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  const replies = [
+    {ok:false,status:403,data:{code:'csrf_expired'}},
+    {ok:true,status:200,data:{token:'new-csrf'}},
+    {ok:true,status:200,data:{id:'one-job'}},
+    {ok:false,status:403,data:{detail:'origin denied'}},
+    {ok:false,status:500,data:{detail:'unknown result'}},
+  ];
+  globalThis.fetch = async (url, options) => {
+    calls.push([url,options]);
+    const next = replies.shift();
+    return {...next, json:async()=>next.data};
+  };
+  try {
+    const { api } = await import('./api.js?restart-test');
+    assert.deepEqual(await api('/jobs', {plan_id:'test'}, {'X-Test':'preserved'}), {id:'one-job'});
+    assert.equal(calls[2][1].headers['X-InstallONE-Token'], 'new-csrf');
+    assert.equal(calls[2][1].headers['X-Test'], 'preserved');
+    assert.equal(calls[2][1].body, calls[0][1].body);
+    await assert.rejects(api('/jobs', {}), /origin denied/);
+    await assert.rejects(api('/jobs', {}), /unknown result/);
+    assert.equal(calls.length, 5);
+  } finally { globalThis.fetch = originalFetch; }
+});

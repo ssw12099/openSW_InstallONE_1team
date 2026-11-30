@@ -24,7 +24,7 @@ ERROR_MESSAGES = {
     'timeout': 'HaiGPT 응답을 기다리다 시간이 초과됐습니다. 설치는 시작하지 않았습니다. 다시 요청해 주세요.',
     'connection_error': 'HaiGPT에 연결하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 요청해 주세요.',
     'incomplete_response': 'HaiGPT 응답이 끝까지 생성되지 않았습니다. 요청을 짧게 나누어 다시 알려 주세요.',
-    'response_invalid': 'HaiGPT 응답을 안전한 설치 계획으로 읽지 못했습니다. 다시 요청해 주세요.',
+    'response_invalid': 'HaiGPT에서 유효한 답변을 받지 못했습니다. 같은 요청을 다시 보내 주세요.',
     'provider_error': 'HaiGPT 서비스 응답에 문제가 있습니다. 잠시 뒤 다시 요청해 주세요.',
 }
 
@@ -159,6 +159,9 @@ class Interpreter:
         _, model = self.configuration()
         available = [{k:p[k] for k in ('id','name','aliases','package_id','version','scope') if k in p}
                      for p in catalog.get('profiles', [])]
+        for item, profile in zip(available, catalog.get('profiles', [])):
+            if profile.get('dependencies'):
+                item['included_programs'] = [{k:d[k] for k in ('name','version','scope')} for d in profile['dependencies']]
         context = dict(lab_id=catalog.get('lab_id'), seats=catalog.get('seats', []), profiles=available,
                        previous_selection=catalog.get('previous_selection'), job=compact_job_context(catalog.get('job')))
         system = '''너는 InstallONE의 비전공자 조교·교직원을 돕는 대화 도우미다.
@@ -170,6 +173,8 @@ answer=사용법·설치 결과·문제 설명·상담 또는 미실행 요청 �
 unsupported=등록되지 않은 제품의 설치 또는 제공하지 않는 실행 동작.
 
 대화 원칙:
+- included_programs는 해당 프로필에 함께 포함된 프로그램이다. Eclipse(JDK 21)는 JDK 준비를 포함하는 하나의 등록 프로필이다.
+- package_inventory는 설치 목록·버전·범위 확인이며 프로그램 실행이나 Eclipse 프로젝트의 JDK 선택을 검증한 것은 아니다. components가 있으면 구성요소별 결과를 구분한다.
 - 전체 대화, 직전 질문, previous_selection, 선택된 job을 함께 읽는다. 짧은 긍정/부정,
   지시어, 생략된 말은 맥락에 연결하고 최신 정정·제외 조건을 반영한다.
 - 확실한 정보는 유지하고 애매한 정보만 가장 쉬운 말로 짧게 되묻는다. 이미 답한 것을 다시 묻지 않는다.
@@ -244,8 +249,20 @@ unsupported=등록되지 않은 제품의 설치 또는 제공하지 않는 실�
   실패한 PC만 언급하면 이 결과에서 식별한다. job이 없거나 증거가 부족하면 필요한 작업/좌석/오류 문구만 묻는다.
 - 상태/이유/단계를 근거로 쉬운 말로 설명한다. 관측 사실, 가능한 원인, 다음 확인을 구분한다.
   연결 실패만으로 전원이 꺼졌다고 하거나 성공 기록만으로 학생 계정에서도 된다고 단정하지 않는다.
+- verification_failed만으로 실패한 검사를 특정하지 않는다. scope_verified가 없거나 false이면 범위가
+  미확인이라는 뜻이며, 실제로 다른 범위에 설치됐다는 증거가 아니다. scope_unverified는 범위 증거 부족,
+  version_mismatch는 expected_version(요청)과 version(설치 목록 조회)의 불일치다. 두 버전을 함께 설명하되
+  표기를 임의로 변환해 같은 버전으로 인정하지 않는다. inventory_missing/ambiguous는 설치 목록 부재/복수 항목이다.
+  version_mapping_verified=true인 결과만 공식 MSI 메타데이터와 제품 코드·설치 범위로 요청 버전과 조회 버전의
+  대응을 검증한 결과다. 이때 expected_version은 WinGet 등록 버전, version은 조회된 버전이며 불일치 실패로 설명하지 않는다.
+  이 근거는 해당 구성요소에만 적용한다. JDK 확인만으로 Eclipse 설치까지 완료됐다고 말하지 않는다.
+  components의 이유를 개별 프로그램에 적용한다. JDK 검증 실패로 Eclipse 설치까지 실행됐다고 단정하지 않는다.
+- 사용자가 자신을 담당자라고 밝혔으면 같은 확인을 다른 관리자에게 떠넘기지 않는다. 이미 받은 정보는 다시
+  묻지 않고, 버전·범위 문제를 해결하지 못하는 파일 속성·서명 확인을 반복하지 않는다. 기록의 근거가 부족하면
+  먼저 제공되는 '설치 상태 다시 확인'으로 재설치 없는 조회를 안내한다. 조회 후에도 근거가 부족하면
+  어떤 검증 정보가 부족한지 설명하고 지원 한계를 밝힌다. 사용자 화면 확인만으로 저장된 결과를 성공 처리하지 않는다.
 - needs_review는 진행 여부 불명, running/queued/checking은 진행 중이다. 재설치를 유도하지 말고
-  현재 상태에 맞는 다음 확인을 안내한다. 선택된 job에 needs_review 좌석이 있을 때만
+  현재 상태에 맞는 다음 확인을 안내한다. 선택된 job에 needs_review 또는 verification_failed 좌석이 있을 때만
   '설치 상태 다시 확인' 버튼을 사용할 수 있다. 상태 재조회는 설치 명령을 보내지 않는다.
   job이 없으면 작업 내역의 '이 작업에 대해 물어보기'로 작업을 연결하거나 오류 문구를 알려 달라고 한다.
   없는 버튼을 안내하거나 이미 상태를 조회한 것처럼 말하지 않는다.

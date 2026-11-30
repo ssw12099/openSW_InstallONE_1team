@@ -6,14 +6,37 @@ import { parseDeviceCsv } from './src/api.js';
 import { withPage } from './ui-lifecycle.mjs';
 assert.equal(parseDeviceCsv('1,00000000-0000-0000-0000-000000000001,192.168.1.5,22,lab,true')[0].approved_test_vm,true);
 assert.throws(()=>parseDeviceCsv('1,uuid,ip,22,lab,yes'));
-const endpoint = 'http://127.0.0.1:9223';
+const endpoint = `http://127.0.0.1:${process.env.INSTALLONE_CDP_PORT || 9223}`;
 const liveAI = process.argv.includes('--live-ai');
 const outputDir = process.env.INSTALLONE_UI_OUTPUT_DIR || '../runtime';
 await fs.mkdir(outputDir, { recursive: true });
-const accessUrl = 'http://127.0.0.1:8765/';
+const origin = `http://127.0.0.1:${process.env.INSTALLONE_UI_PORT || 8765}`;
+const accessUrl = origin + '/';
 const apiHeaders = {};
 const password = process.env.INSTALLONE_UI_PASSWORD;
 assert.ok(password, 'Use the isolated smoke runner with a temporary operator');
+if (process.env.INSTALLONE_UI_SETUP) {
+  await withPage(endpoint, accessUrl + '#setup=' + process.env.INSTALLONE_UI_SETUP, async ({send, errors}) => {
+    const evaluate = async expression => { const r = await send('Runtime.evaluate', {expression, returnByValue:true, awaitPromise:true}); if (r.exceptionDetails) throw new Error('Setup UI script failed'); return r.result.value; };
+    const wait = async expression => { for (let n=0;n<150;n++) { if (await evaluate(expression)) return; await new Promise(resolve=>setTimeout(resolve,100)); } throw new Error('Setup UI did not become ready'); };
+    await send('Runtime.enable'); await send('Page.enable');
+    await wait(`!!document.querySelector('#operator-confirmation')`);
+    assert.equal(await evaluate('location.hash'), '', 'Setup capability must be removed from address/history');
+    await send('Emulation.setDeviceMetricsOverride', {width:390,height:844,deviceScaleFactor:1,mobile:true});
+    assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth'));
+    const shot = await send('Page.captureScreenshot', {format:'png',captureBeyondViewport:true});
+    await fs.writeFile(path.join(outputDir, 'ui-first-setup.png'), Buffer.from(shot.data,'base64'));
+    await evaluate(`for (const id of ['operator-password','operator-confirmation']) { const el=document.getElementById(id); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,${JSON.stringify(password)}); el.dispatchEvent(new Event('input',{bubbles:true})); }`);
+    await wait(`!document.querySelector('button[type=submit]').disabled`);
+    await evaluate(`document.querySelector('button[type=submit]').click()`);
+    await wait(`!!document.querySelector('#request')`);
+    await evaluate('location.reload()');
+    await wait(`!!document.querySelector('#request')`);
+    await evaluate(`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='로그아웃').click()`);
+    await wait(`!!document.querySelector('#operator-password')`);
+    assert.deepEqual(errors,[]);
+  });
+}
 assert.equal((await fetch(accessUrl + 'api/catalog')).status, 401, 'Anonymous API access must be denied');
 const authStatus = await (await fetch(accessUrl + 'api/auth/status')).json();
 const authResponse = await fetch(accessUrl + 'api/auth/login', {method:'POST',
@@ -32,7 +55,7 @@ const click=async text => evaluate(`(()=>{const b=[...document.querySelectorAll(
 const fill=async (selector,value) => evaluate(`(()=>{const el=document.querySelector(${JSON.stringify(selector)});if(!el)throw new Error('Input missing');const proto=el.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(el,${JSON.stringify(value)});el.dispatchEvent(new Event('input',{bubbles:true}));})()`);
 const shot=async name => {const result=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true});await fs.writeFile(path.join(outputDir,(liveAI ? name.replace('ui-light','ui-haigpt') : name)+'.png'),Buffer.from(result.data,'base64'));};
   await send('Runtime.enable'); await send('Page.enable');
-  await wait(`location.origin==='http://127.0.0.1:8765' && document.readyState==='complete'`);
+  await wait(`location.origin===${JSON.stringify(origin)} && document.readyState==='complete'`);
   await evaluate(`localStorage.removeItem('installone-conversation');localStorage.setItem('installone-lab','demo');location.reload();`);
   await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1050,deviceScaleFactor:1,mobile:false});
   await wait(`document.querySelector('#operator-password')`);
@@ -44,8 +67,29 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
   assert.match(await evaluate('document.body.innerText'),liveAI ? /실제 HaiGPT/ : /체험 모드/);
   if (liveAI) { await click('AI 연결 확인'); await wait(`document.querySelector('.ai-connected')`); }
   await shot('ui-light-desktop');
-  await fill('#request','1번 Python 설치'); await click('보내기');
+  await evaluate(`window.keyboardFetch=window.fetch; window.keyboardRequests=0;
+    window.fetch=(url,options)=>{if(String(url).endsWith('/api/conversations/turn') && options?.method==='POST') window.keyboardRequests++; return window.keyboardFetch(url,options);};`);
+  for (const value of ['', '   ']) {
+    await fill('#request', value);
+    await evaluate(`document.querySelector('#request').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))`);
+  }
+  await fill('#request', '한글 입력');
+  for (const flags of [{isComposing:true}, {keyCode:229}, {repeat:true}]) {
+    await evaluate(`document.querySelector('#request').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true,...${JSON.stringify(flags)}}))`);
+  }
+  assert.equal(await evaluate('window.keyboardRequests'), 0, 'Empty text, IME confirmation and held Enter must not send');
+  await evaluate(`const input=document.querySelector('#request'); input.focus(); input.setSelectionRange(input.value.length,input.value.length)`);
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,modifiers:8,text:'\r'});
+  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,modifiers:8});
+  assert.equal(await evaluate(`document.querySelector('#request').value`), '한글 입력\n', 'Shift+Enter must insert a newline');
+  assert.equal(await evaluate('window.keyboardRequests'), 0);
+  assert.match(await evaluate(`document.querySelector('#request-hint').textContent`), /Shift\+Enter/);
+  await fill('#request','1번 Python 설치');
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r'});
+  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
   await wait(`document.querySelector('.plan-box')`);
+  assert.equal(await evaluate('window.keyboardRequests'), 1, 'Enter must send exactly once');
+  await evaluate('window.fetch=window.keyboardFetch; delete window.keyboardFetch');
   const discarded = await evaluate(`(async()=> (await (await window.fetch('/api/conversations/'+localStorage.getItem('installone-conversation'))).json()))()`);
   await evaluate(`document.querySelector('button[aria-label="새 요청"]').click()`);
   await wait(`!document.querySelector('.plan-box') && !localStorage.getItem('installone-conversation') && document.querySelector('#request')`);
@@ -57,6 +101,33 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
   assert.equal(oldConfirmation,409,'New request must invalidate the old plan on the server');
 
   await click('프로그램 관리'); await wait(`document.querySelector('input[placeholder="예: Git, Visual Studio Code, VLC"]')`);
+  const defaultCards = await evaluate(`[...document.querySelectorAll('.program-card')].map(el=>el.innerText)`);
+  assert.equal(defaultCards.length, 5, 'Five defaults must exist before any search or registration');
+  for (const name of ['Python 실습환경', 'Git', 'Visual Studio Code', 'Eclipse (JDK 21)', 'Arduino IDE']) {
+    assert.ok(defaultCards.some(text=>text.includes(name) && text.includes('기본 제공')), `Missing default: ${name}`);
+  }
+  assert.ok(defaultCards.some(text=>text.includes('함께 설치: Eclipse Temurin JDK 21')));
+  await shot('ui-default-programs');
+  assert.equal(await evaluate(`document.querySelectorAll('#program-guide article').length`), 3);
+  await click('안내 접기');
+  assert.equal(await evaluate(`Boolean(document.querySelector('#program-guide'))`), false);
+  assert.equal(await evaluate(`document.querySelector('button[aria-controls="program-guide"]').getAttribute('aria-expanded')`), 'false');
+  assert.match(await evaluate('document.body.innerText'), /PC에 이미 설치된 프로그램을 가져오거나 복사하는 기능은 아니에요/);
+  await click('사용 방법 보기');
+  await wait(`document.querySelector('#program-guide')`);
+  for (const width of [1440, 390, 320]) {
+    await send('Emulation.setDeviceMetricsOverride',{width,height:1050,deviceScaleFactor:1,mobile:width<760});
+    await evaluate(`document.querySelector('#program-guide').scrollIntoView({block:'start'})`);
+    assert.ok(await evaluate('document.documentElement.scrollWidth') <= width, `Program guide overflow at ${width}px`);
+    await shot(`ui-program-guide-${width}`);
+  }
+  await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1050,deviceScaleFactor:1,mobile:false});
+  await click('PC 연결로 이동');
+  await wait(`document.querySelector('h1').textContent==='PC 연결'`);
+  await click('프로그램 관리'); await wait(`document.querySelector('#program-guide')`);
+  await click('프로그램 설치로 이동');
+  await wait(`document.querySelector('#request')`);
+  await click('프로그램 관리'); await wait(`document.querySelector('#program-guide')`);
   await fill('input[placeholder="예: Git, Visual Studio Code, VLC"]','Git'); await click('검색');
   await wait(`document.querySelector('.search-results button')`);
   await evaluate(`document.querySelector('.search-results button').click()`);
@@ -101,7 +172,7 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
   const savedConversationId = await evaluate("localStorage.getItem('installone-conversation')");
   assert.ok(savedConversationId, 'Starting installation must retain its conversation');
   assert.ok(await evaluate("document.querySelector('.saved-chat .bubble.user')?.textContent.includes('깃')"));
-  const jobsBeforeResume = (await (await fetch('http://127.0.0.1:8765/api/jobs',{headers:apiHeaders})).json()).length;
+  const jobsBeforeResume = (await (await fetch(accessUrl+'api/jobs',{headers:apiHeaders})).json()).length;
   await evaluate('location.reload()');
   await wait("document.querySelectorAll('.result-card').length===4 && document.querySelector('.saved-chat .bubble.user')");
   await click('이 작업에 대해 물어보기');
@@ -114,7 +185,7 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
   await evaluate('location.reload()');
   await wait("document.querySelector('#request')?.value==='' && document.querySelector('.job-context')");
   assert.equal(await evaluate("Object.keys(localStorage).some(key=>key.startsWith('installone-draft:'))"), false, 'Drafts survive navigation only in memory, not reload or logout');
-  assert.equal((await (await fetch('http://127.0.0.1:8765/api/jobs',{headers:apiHeaders})).json()).length, jobsBeforeResume, 'Returning must not reinstall');
+  assert.equal((await (await fetch(accessUrl+'api/jobs',{headers:apiHeaders})).json()).length, jobsBeforeResume, 'Returning must not reinstall');
   await shot('ui-chat-resumed');
   await click('작업 내역'); await wait("document.querySelector('.saved-chat')");
   await evaluate("document.querySelectorAll('.history-switch button')[1].click()");
@@ -154,6 +225,9 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
     assert.equal(await evaluate("[...document.querySelectorAll('.bubble.user p')].filter(p=>p.textContent.includes('다른 조교가 참고할 FAQ 초안')).length"),1);
     await evaluate("document.querySelector('.active-request').click()");
     assert.equal(await evaluate('window.feedbackRequests'),2,'Double click must not send another request');
+    await fill('#request','처리 중 중복 요청');
+    await evaluate(`document.querySelector('#request').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))`);
+    assert.equal(await evaluate('window.feedbackRequests'),2,'Enter while waiting must not send another request');
     await evaluate("document.querySelector('.turn-feedback').scrollIntoView({block:'center'})");
     await shot('ui-chat-pending');
     await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
@@ -173,7 +247,7 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
     assert.equal(await evaluate("document.querySelector('.turn-feedback.complete')===null"),true);
     await evaluate("window.fetch=window.feedbackFetch;document.querySelector('[aria-label=\"오류 닫기\"]').click()");
     await fill('#request','');
-    assert.equal((await (await fetch('http://127.0.0.1:8765/api/jobs',{headers:apiHeaders})).json()).length, jobsBeforeResume, 'Support questions must not execute installations');
+    assert.equal((await (await fetch(accessUrl+'api/jobs',{headers:apiHeaders})).json()).length, jobsBeforeResume, 'Support questions must not execute installations');
     await evaluate('location.reload()');
     await wait("document.querySelector('.conversation')?.textContent.includes('다른 조교가 참고할 FAQ 초안')");
     await shot('ui-light-support');
@@ -219,15 +293,15 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
   if (!liveAI) {
     await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1050,deviceScaleFactor:1,mobile:false});
     await fill('#request','1번 Python 설치'); await click('보내기'); await wait("document.querySelector('.plan-box')");
-    const before = (await (await fetch('http://127.0.0.1:8765/api/jobs?summary=true',{headers:apiHeaders})).json()).length;
+    const before = (await (await fetch(accessUrl+'api/jobs?summary=true',{headers:apiHeaders})).json()).length;
     await evaluate("window.auditOriginalFetch=window.fetch;window.auditDrop=true;window.fetch=async(...args)=>{const response=await window.auditOriginalFetch(...args);if(window.auditDrop&&new URL(args[0],location.origin).pathname==='/api/jobs'&&args[1]?.method==='POST'){window.auditDrop=false;throw new TypeError('audit response lost');}return response;}");
     await click('1대로 설치 체험하기'); await wait("document.querySelector('.error-box')?.innerText.includes('audit response lost')");
     await click('1대로 설치 체험하기'); await wait("document.querySelectorAll('.result-card').length===1 && document.body.innerText.includes('체험 결과 1대 성공')");
     await evaluate("window.fetch=window.auditOriginalFetch");
-    const after = (await (await fetch('http://127.0.0.1:8765/api/jobs?summary=true',{headers:apiHeaders})).json()).length;
+    const after = (await (await fetch(accessUrl+'api/jobs?summary=true',{headers:apiHeaders})).json()).length;
     assert.equal(after,before+1,'Recovery must not create a second installation');
     regression.lost_response_recovered = true;
-    const response = await fetch('http://127.0.0.1:8765/api/labs',{method:'POST',headers:{...apiHeaders,'X-InstallONE-Token':catalog.token,'Content-Type':'application/json'},body:JSON.stringify({name:'<img src=x onerror=window.auditXss=1>'})});
+    const response = await fetch(accessUrl+'api/labs',{method:'POST',headers:{...apiHeaders,'X-InstallONE-Token':catalog.token,'Content-Type':'application/json'},body:JSON.stringify({name:'<img src=x onerror=window.auditXss=1>'})});
     assert.equal(response.status,200);
     await evaluate("document.querySelector('button[aria-label=\"새로고침\"]').click()");
     await wait("document.querySelector('#lab').textContent.includes('<img')");
@@ -255,9 +329,28 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
       await wait(`document.querySelector('.result-card .status')?.classList.contains(${JSON.stringify(status)})`);
       assert.ok(await evaluate(`document.body.innerText.includes('${success}대 설치 확인')`));
       assert.ok(await evaluate(`document.querySelector('.result-card').textContent.includes(${JSON.stringify(message)})`));
-      assert.equal(await evaluate(`document.querySelector('.result-card').textContent.includes('제품 코드·버전 확인')`),verified);
+      assert.equal(await evaluate(`document.querySelector('.result-card').textContent.includes('설치 식별자·버전 확인')`),verified);
+      assert.equal(await evaluate("Boolean(document.querySelector('.history-help .primary-button'))"), !success, 'Failed and uncertain results need a visible next step');
+      assert.equal(await evaluate("[...document.querySelectorAll('.result-card button')].some(b=>b.textContent==='설치 상태 다시 확인')"), ['needs_review', 'verification_failed'].includes(status), 'Offer read-only status checks for uncertain and failed verification');
       await shot('ui-safety-'+status);
     }
+    await evaluate(`(()=>{
+      const j=structuredClone(window.auditHistoryFixture);j.id='ui-reviewed-msi';j.summary.real_success=0;
+      j.results[0].status='not_installed';j.results[0].detail={message:'Eclipse 설치 없음',components:[
+        {name:'Eclipse Temurin JDK 21',package_id:'EclipseAdoptium.Temurin.21.JDK',status:'verified_after_review',version:'21.0.13.10002',expected_version:'21.0.13.102',version_mapping_verified:true},
+        {name:'Eclipse',package_id:'EclipseFoundation.Eclipse.Java',status:'not_installed'}]};
+      window.auditHistoryFixture=j;
+    })()`);
+    await evaluate('document.querySelector(\'button[aria-label="새로고침"]\').click()');
+    await wait("document.querySelector('.job-list button')");
+    await evaluate("document.querySelector('.job-list button').click()");
+    await wait("document.querySelector('.result-card .status')?.classList.contains('not_installed')");
+    await evaluate("document.querySelector('.result-card details').open=true");
+    const mappedResult = await evaluate("document.querySelector('.result-card').innerText");
+    assert.match(mappedResult,/21\.0\.13\.10002/);assert.match(mappedResult,/요청 버전 21\.0\.13\.102과의 대응 확인/);
+    assert.match(mappedResult,/공식 MSI 정보·제품 코드·설치 범위/);
+    assert.ok(await evaluate("document.body.innerText.includes('0대 설치 확인')"), 'JDK alone cannot complete Eclipse');
+    await shot('ui-reviewed-msi');
     await evaluate('window.fetch=window.auditHistoryFetch');
     regression.safety_status_rendering = true;
     // Presentation fixtures exercise a busy history without inserting synthetic jobs into storage.
@@ -305,6 +398,38 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
     await evaluate("document.querySelector('.history-records button').click()");
     await wait("document.querySelector('.history-detail h2')?.textContent.includes('아주 긴 이름')");
     assert.equal(await evaluate("document.querySelector('.history-detail .history-outcome').textContent"),'일부 실패');
+    assert.ok(await evaluate("!!(document.querySelector('.history-help').compareDocumentPosition(document.querySelector('.result-card')) & Node.DOCUMENT_POSITION_FOLLOWING)"), 'Help appears before the long result list');
+    for (const width of [1440, 768, 390, 320]) {
+      await send('Emulation.setDeviceMetricsOverride',{width,height:1050,deviceScaleFactor:1,mobile:width<768});
+      await evaluate("document.querySelector('.history-detail').scrollIntoView({block:'start'})");
+      assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth'), 'Failure guidance overflow at '+width);
+      assert.ok(await evaluate("(()=>{const a=document.querySelector('.history-help .primary-button').getBoundingClientRect(),b=document.querySelector('.history-help .text-button').getBoundingClientRect();return a.right<=b.left||a.bottom<=b.top})()"), 'Help actions must not overlap');
+      await shot('ui-failure-guidance-'+width);
+    }
+    await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1050,deviceScaleFactor:1,mobile:false});
+    await evaluate(`(()=>{
+      window.auditHelpFetch=window.fetch;window.auditHelpRequests=[];
+      window.fetch=async(...args)=>{
+        const u=new URL(args[0],location.origin);
+        if(u.pathname==='/api/conversations/turn'){
+          const request=JSON.parse(args[1].body);window.auditHelpRequests.push(request);
+          return new Response(JSON.stringify({conversation_id:'history-help-chat',status:'answer',version:1,
+            job_id:request.job_id,lab_id:request.lab_id,messages:[{role:'user',content:request.text},{role:'assistant',content:'화면 검사용 상담 응답'}]}),{headers:{'Content-Type':'application/json'}});
+        }
+        return window.auditHelpFetch(...args);
+      };
+    })()`);
+    await click('AI와 해결 방법 확인');
+    await wait("document.querySelector('.conversation')?.textContent.includes('화면 검사용 상담 응답')");
+    const helpRequests = await evaluate('window.auditHelpRequests');
+    assert.equal(helpRequests.length,1);
+    assert.equal(helpRequests[0].job_id,'history-fixture-1', 'Discuss the selected failed job');
+    assert.match(helpRequests[0].text,/확인된 사실과 추정/);
+    assert.ok(await evaluate("document.querySelector('.job-context')?.textContent.includes('아주 긴 이름')"));
+    await evaluate('window.fetch=window.auditHelpFetch');
+    await click('작업 내역');
+    await wait("document.querySelector('.history-help')");
+    regression.failure_guidance = { failed:true, uncertain:true, partial_failure:true, success_unchanged:true, correct_job_context:true, widths:[1440,768,390,320] };
     await fill('[aria-label="기록 검색"]','존재하지 않는 검색어');
     await wait("document.querySelector('.history-no-results')");
     assert.equal(await evaluate("document.querySelectorAll('.history-records button').length"),0);
@@ -342,6 +467,12 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
     await fill('input[placeholder="예: 공학관 1224호"]', '공학관 1224호 UI 검사');
     await click('실습실 추가'); await wait("document.querySelector('#manual-connection') && document.body.innerText.includes('공학관 1224호 UI 검사')");
     const createdLab = await evaluate("document.querySelector('#lab').value");
+    await click('프로그램 관리'); await wait(`document.querySelector('#program-guide')`);
+    await click('안내 접기');
+    assert.match(await evaluate('document.body.innerText'), /선택한 실습실에 등록된 PC가 없어요/);
+    assert.equal(await evaluate(`[...document.querySelectorAll('button')].find(b=>b.textContent==='검색').disabled`), true);
+    await click('PC 연결로 이동');
+    await wait(`document.querySelector('#manual-connection') && document.querySelector('#lab').value===${JSON.stringify(createdLab)}`);
     await click('실습실 관리');
     await wait("[...document.querySelectorAll('article.panel')].some(x=>x.querySelector('h2').textContent==='공학관 1224호 UI 검사')");
     regression.lab_control_spacing = [];
@@ -416,6 +547,21 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
     regression.empty_labs_recovery = true;
   }
   assert.equal(await evaluate("document.cookie.includes('installone_session')"), false, 'Session must be HttpOnly');
+  if (process.env.INSTALLONE_UI_SETUP) {
+    await click('계정'); await wait(`document.querySelector('.operator-dialog').open`);
+    assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth'), 'Account dialog mobile overflow');
+    await shot('ui-password-change');
+    await fill('#current-password', password);
+    await fill('#new-password', password + '-new');
+    await fill('#new-password-confirm', password + '-new');
+    await click('비밀번호 변경');
+    await wait(`!!document.querySelector('#operator-password')`);
+    assert.equal((await fetch(accessUrl+'api/catalog', {headers:apiHeaders})).status,401, 'Password change revokes other browser sessions');
+    await fill('#operator-password', password + '-new'); await click('로그인');
+    await wait(`!!document.querySelector('#request')`);
+    await evaluate('location.reload()');
+    await wait(`!!document.querySelector('#request')`);
+  }
   await click('로그아웃'); await wait("document.querySelector('#operator-password')");
   assert.equal(await evaluate("!!document.querySelector('#request')"), false, 'Logout clears management UI');
   assert.equal(await evaluate("Object.keys(localStorage).some(key=>key.startsWith('installone-'))"), false, 'Logout clears local navigation and old drafts');

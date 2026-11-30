@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import sqlite3
 import uuid
-from .models import MOCK_PACKAGES, ProgramInput, profile_data, winget_profile
+from .models import default_programs, profile_data
 
 
 class Conflict(ValueError):
@@ -55,10 +55,8 @@ class Store:
                   note TEXT NOT NULL, state TEXT NOT NULL, created TEXT NOT NULL, profile_id TEXT);
             ''')
             db.execute('INSERT OR IGNORE INTO profiles VALUES(?,?,1)', ('python-lab', dump(profile_data())))
-            if demo:
-                for name, package, version in MOCK_PACKAGES:
-                    profile = winget_profile(ProgramInput(name=name, package_id=package, version=version, scope='machine'), 'mock')
-                    db.execute('INSERT OR IGNORE INTO profiles VALUES(?,?,1)', (profile['id'], dump(profile)))
+            for profile in default_programs('mock' if demo else 'ssh'):
+                db.execute('INSERT OR IGNORE INTO profiles VALUES(?,?,1)', (profile['id'], dump(profile)))
             if demo and not db.execute('SELECT 1 FROM labs UNION ALL SELECT 1 FROM archived_labs').fetchone():
                 db.execute('INSERT INTO labs VALUES(?,?)', ('demo', '모의 실습실'))
                 for seat in range(1, 5):

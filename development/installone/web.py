@@ -3,7 +3,6 @@ from contextlib import asynccontextmanager
 import asyncio
 import hashlib
 import json
-import os
 from pathlib import Path
 from time import monotonic
 import secrets
@@ -21,7 +20,7 @@ from .settings import ROOT, Settings
 from .storage import Conflict, Store, dump, now, uid
 from .onboarding import EnrollmentInput, SetupInput, enroll, kit, local_addresses
 from .ai import AIError
-from .security import OperatorAuth, private_directory, protect_tree
+from .security import OperatorAuth, database_lock, private_directory, protect_tree
 
 
 def source_digest():
@@ -78,11 +77,21 @@ class LoginInput(StrictModel):
     password: str = Field(min_length=1, max_length=128)
 
 
-def create_app(db_path=None, settings=None, executor=None, interpreter=None):
+class OperatorSetup(StrictModel):
+    password: str = Field(min_length=12, max_length=128)
+    confirmation: str = Field(min_length=12, max_length=128)
+
+
+class PasswordChange(OperatorSetup):
+    current_password: str = Field(min_length=1, max_length=128)
+
+
+def create_app(db_path=None, settings=None, executor=None, interpreter=None, *, setup_token=None):
     settings = settings or Settings()
     db_path = Path(db_path or ROOT / 'runtime' / f'{settings.executor}.sqlite3')
     token = secrets.token_urlsafe(32)
     auth = OperatorAuth(db_path.parent / 'operator.json')
+    setup_deadline = monotonic() + 20 * 60
     rate_windows = {}
     discovered = {}
     info = {'started': now(), 'source_sha256': source_digest(), 'ai': settings.ai, 'executor': settings.executor,
@@ -93,32 +102,15 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None):
         private_directory(db_path.parent)
         if auth.path.exists():
             protect_tree(auth.path)
-        lock = open(str(db_path) + '.lock', 'a+b')
-        try:
-            if os.fstat(lock.fileno()).st_size == 0:
-                lock.write(b'1')
-                lock.flush()
-            lock.seek(0)
-            if os.name == 'nt':
-                import msvcrt
-                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            lock.close()
-            raise RuntimeError('같은 DB를 사용하는 서버가 이미 실행 중입니다.') from None
-        service = None
-        try:
+        with database_lock(db_path):
             store = Store(db_path, demo=settings.executor == 'mock')
             engine = executor or (MockExecutor() if settings.executor == 'mock' else SSHExecutor(settings))
             service = Service(store, settings, engine, interpreter)
             app.state.service = service
-            yield
-        finally:
-            if service:
+            try:
+                yield
+            finally:
                 service.close()
-            lock.close()
 
     app = FastAPI(title='InstallONE FR-01', lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.auth = auth
@@ -131,9 +123,12 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None):
         if peer not in ('127.0.0.1', '::1', 'testclient') or request.url.hostname not in ('localhost', '127.0.0.1', '[::1]', '::1'):
             return JSONResponse({'detail': 'localhost 개발 모드만 허용합니다.'}, status_code=403)
         if request.url.path.startswith('/api/'):
-            if request.url.path not in ('/api/auth/status', '/api/auth/login') and not auth.authenticated(request.cookies.get(auth.COOKIE)):
+            initializing = (request.url.path == '/api/auth/setup' and setup_token
+                and monotonic() < setup_deadline and not auth.path.exists()
+                and secrets.compare_digest(request.headers.get('x-installone-setup', '').encode(), setup_token.encode()))
+            if request.url.path not in ('/api/auth/status', '/api/auth/login') and not initializing and not auth.authenticated(request.cookies.get(auth.COOKIE)):
                 return JSONResponse({'detail': '담당자 로그인이 필요합니다.'}, status_code=401, headers={'Cache-Control': 'no-store'})
-            category = 'login' if request.url.path == '/api/auth/login' else 'ai' if request.url.path in ('/api/ai/check', '/api/conversations/turn', '/api/programs/search') else 'read' if request.method in ('GET', 'HEAD') else 'write'
+            category = 'login' if request.url.path in ('/api/auth/login', '/api/auth/setup', '/api/auth/password') else 'ai' if request.url.path in ('/api/ai/check', '/api/conversations/turn', '/api/programs/search') else 'read' if request.method in ('GET', 'HEAD') else 'write'
             limit = {'login': 5, 'ai': 30, 'read': 1200, 'write': 240}[category]
             start, count = rate_windows.get(category, (monotonic(), 0))
             current = monotonic()
@@ -146,8 +141,10 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None):
         if request.method not in ('GET', 'HEAD'):
             origin = request.headers.get('origin')
             expected = f'{request.url.scheme}://{request.url.netloc}'
-            if (origin and origin != expected) or not secrets.compare_digest(request.headers.get('x-installone-token', '').encode(), token.encode()):
+            if origin and origin != expected:
                 return JSONResponse({'detail': '요청 토큰/출처 오류. 새로고침하세요.'}, status_code=403)
+            if not secrets.compare_digest(request.headers.get('x-installone-token', '').encode(), token.encode()):
+                return JSONResponse({'detail': '요청 토큰이 만료되었습니다.', 'code': 'csrf_expired'}, status_code=403)
             if request.headers.get('content-type', '').split(';')[0] != 'application/json':
                 return JSONResponse({'detail': 'JSON 요청만 허용합니다.'}, status_code=415)
         response = await call_next(request)
@@ -183,13 +180,44 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None):
     def auth_status(request: Request):
         return {'configured': auth.path.is_file(), 'authenticated': auth.authenticated(request.cookies.get(auth.COOKIE)), 'token': token}
 
+    def session_response(session):
+        response = JSONResponse({'authenticated': True})
+        response.set_cookie(auth.COOKIE, session, httponly=True, samesite='strict', max_age=auth.LIFETIME, path='/')
+        return response
+
+    @app.post('/api/auth/setup')
+    def setup_operator(body: OperatorSetup, request: Request):
+        with auth.lock:
+            if not setup_token or monotonic() >= setup_deadline or not secrets.compare_digest(request.headers.get('x-installone-setup', '').encode(), setup_token.encode()):
+                return JSONResponse({'detail': '초기 설정 시간이 만료되었습니다. 서버를 종료한 뒤 다시 시작해 주세요.'}, status_code=403)
+            if body.password != body.confirmation:
+                raise ValueError('두 비밀번호가 다릅니다. 다시 확인해 주세요.')
+            try:
+                auth.configure(body.password, initial=True)
+            except FileExistsError:
+                raise Conflict('이미 비밀번호가 설정되었습니다. 로그인해 주세요.') from None
+            session = auth.login(body.password)
+            return session_response(session) if session else JSONResponse({'detail': '설정이 변경되었습니다. 다시 로그인해 주세요.'}, status_code=401)
+
     @app.post('/api/auth/login')
     def login(body: LoginInput):
         session = auth.login(body.password)
         if not session:
             return JSONResponse({'detail': '비밀번호를 확인해 주세요.'}, status_code=401)
-        response = JSONResponse({'authenticated': True})
-        response.set_cookie(auth.COOKIE, session, httponly=True, samesite='strict', max_age=auth.LIFETIME, path='/')
+        return session_response(session)
+
+    @app.post('/api/auth/password')
+    def change_password(body: PasswordChange):
+        if body.password != body.confirmation:
+            raise ValueError('두 비밀번호가 다릅니다. 다시 확인해 주세요.')
+        with auth.lock:
+            verified = auth.login(body.current_password)
+            if not verified:
+                return JSONResponse({'detail': '현재 비밀번호를 확인해 주세요.'}, status_code=400)
+            auth.logout(verified)
+            auth.configure(body.password)
+        response = JSONResponse({'authenticated': False})
+        response.delete_cookie(auth.COOKIE, path='/', httponly=True, samesite='strict')
         return response
 
     @app.post('/api/auth/logout')

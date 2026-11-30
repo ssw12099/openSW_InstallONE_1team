@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from fastapi.staticfiles import StaticFiles
 from installone.ai import AIError, Interpreter, strict_json
 from installone.executors import MockExecutor, SSHExecutor
+from installone.maintenance import backup_records, restore_records
 from installone.models import AIResult, Device, ProfileEdit, Turn, profile_data
 from installone.service import Service
 from installone.settings import Settings
@@ -187,6 +188,41 @@ class APITests(unittest.TestCase):
         self.assertNotIn('plan', restored)
         self.post('/conversations/turn', {'text':'1번', 'conversation_id':plan['conversation_id'], 'version':plan['version']}, 409)
         self.post('/plans/confirm', self.ref(other))
+
+    def test_restored_conversation_requires_a_new_plan_and_preserves_messages(self):
+        for confirmed in (False, True):
+            with self.subTest(confirmed=confirmed):
+                path = self.path.with_name(f'restore-{confirmed}.sqlite3')
+                with TestClient(create_app(path, self.settings), base_url='http://127.0.0.1') as client:
+                    login(client)
+                    headers = {'X-InstallONE-Token': client.get('/api/catalog').json()['token']}
+                    response = client.post('/api/conversations/turn', json={'text':'1번 Python 설치', 'lab_id':'demo'}, headers=headers)
+                    self.assertEqual(response.status_code, 200)
+                    plan = response.json()
+                    if confirmed:
+                        self.assertEqual(client.post('/api/plans/confirm', json=self.ref(plan), headers=headers).status_code, 200)
+                backup = backup_records(path)
+                restore_records(path, backup)
+                with TestClient(create_app(path, self.settings), base_url='http://127.0.0.1') as client:
+                    login(client)
+                    headers = {'X-InstallONE-Token': client.get('/api/catalog').json()['token']}
+                    restored = client.get('/api/conversations/' + plan['conversation_id']).json()
+                    self.assertEqual(restored['status'], 'answer')
+                    self.assertEqual(restored['version'], plan['version'] + 1)
+                    self.assertEqual(restored['messages'][:-1], plan['messages'])
+                    self.assertIn('새 요청', restored['messages'][-1]['content'])
+                    for key in ('plan', 'plan_id', 'plan_version'):
+                        self.assertNotIn(key, restored)
+                    for endpoint in ('/api/plans/confirm', '/api/jobs'):
+                        self.assertEqual(client.post(endpoint, json=self.ref(plan), headers=headers).status_code, 409)
+                    self.assertEqual(client.post('/api/conversations/turn', json={'text':'1번',
+                        'conversation_id':plan['conversation_id'], 'version':plan['version']}, headers=headers).status_code, 409)
+                    fresh = client.post('/api/conversations/turn', json={'text':'1번 Python 설치', 'lab_id':'demo',
+                        'conversation_id':restored['conversation_id'], 'version':restored['version']}, headers=headers)
+                    self.assertEqual(fresh.status_code, 200)
+                    self.assertNotEqual(fresh.json()['plan_id'], plan['plan_id'])
+                    self.assertEqual(client.post('/api/plans/confirm', json=self.ref(fresh.json()), headers=headers).status_code, 200)
+                    self.assertEqual(client.get('/api/jobs').json(), [])
 
     def test_discard_executed_or_superseded_plan_preserves_current_work(self):
         plan = self.plan('1번 Python 설치')
@@ -483,6 +519,34 @@ class APITests(unittest.TestCase):
         self.assertEqual(next_turn['job_id'], job)
         self.assertEqual(self.service.interpreter.interpret.call_args.args[1]['job']['results'][1]['status'], 'not_installed')
         self.assertEqual(len(self.client.get('/api/jobs').json()), 1)
+
+    def test_empty_support_answer_keeps_evidence_and_allows_retry_without_installing(self):
+        job = self.execute(self.plan('1번 Python 설치'))
+        self.finish(job)
+        before = self.service.store.job(job)
+        reply = {**parsed(), 'status':'answer', 'question':''}
+        self.service.interpreter = Mock(interpret=Mock(return_value=reply))
+        text = '설치된 앱에는 JDK 21.0.13.10002가 보여. 설정을 바꾸지 않는 다음 확인을 알려줘.'
+        failed = self.plan(text, job_id=job)
+        self.assertEqual(failed['status'], 'ai_error')
+        self.assertEqual(failed['error_code'], 'response_invalid')
+        self.assertEqual(failed['job_id'], job)
+        self.assertNotIn('plan_id', failed)
+        self.assertEqual(self.client.get('/api/conversations/' + failed['conversation_id']).json(), failed)
+        self.assertEqual(failed['messages'][-2], {'role':'user', 'content':text})
+        reply['question'] = '알려주신 앱 목록과 저장된 검증 결과는 구분해서 확인하겠습니다.'
+        retried = self.plan(text, conversation_id=failed['conversation_id'], version=failed['version'])
+        self.assertEqual(retried['status'], 'answer')
+        self.assertEqual(retried['question'], reply['question'])
+        self.assertEqual(retried['job_id'], job)
+        self.assertNotIn('plan_id', retried)
+        messages, context = self.service.interpreter.interpret.call_args.args
+        self.assertEqual(messages[0], {'role':'user', 'content':text})
+        self.assertEqual(context['job']['results'][0]['seat'], 1)
+        self.assertEqual(self.service.store.job(job), before)
+        self.assertEqual(len(self.client.get('/api/jobs').json()), 1)
+        with self.service.store.connect() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM plans').fetchone()[0], 1)
 
     def test_other_lab_job_and_context_switch_rejected(self):
         job = self.execute(self.plan('1번 Python 설치'))
@@ -856,6 +920,200 @@ class APITests(unittest.TestCase):
                         self.assertEqual(db.execute('SELECT status FROM results WHERE job_id=?', (result['id'],)).fetchone()[0], expected)
                         if scope_verified is not True:
                             self.assertEqual(self.service.job_context(db, result['id'], 'demo')['results'][0]['reason'], 'scope_unverified')
+
+    def test_eclipse_partial_install_review_and_ai_component_evidence(self):
+        device = self.prepare_remote_fixture()
+        identifier = 'winget:EclipseFoundation.Eclipse.Java'
+        with self.service.store.connect(write=True) as db:
+            profile = self.service.store.profile(db, identifier)
+            profile['catalog_mode'] = 'ssh'
+            profile['dependencies'][0]['catalog_mode'] = 'ssh'
+            db.execute('UPDATE profiles SET data=? WHERE id=?', (dump(profile), identifier))
+        jdk = profile['dependencies'][0]
+        def reply(status, part):
+            return subprocess.CompletedProcess([], 0, json.dumps(dict(status=status, device_uuid=device['device_uuid'],
+                package_id=part['package_id'], version=part['version'], scope=part['scope'],
+                verification='package_inventory', scope_verified=True, student_verified=False,
+                product_code='{EDA66F05-1E77-48BF-96D1-D74358434223}' if part is jdk else '')), '')
+        runner = Mock(side_effect=[reply(s, p) for s, p in [('ready',jdk), ('missing',jdk), ('installed',jdk),
+                                                          ('ready',profile), ('missing',profile), ('unknown',profile), ('busy',profile)]])
+        self.service.executor = SSHExecutor(self.settings, runner=runner)
+        job = self.execute(self.plan('1번 이클립스 설치'))
+        result = self.finish(job)
+        self.assertEqual(result['state'], 'needs_review')
+        self.assertEqual([c['status'] for c in result['results'][0]['detail']['components']], ['installed', 'needs_review'])
+        with self.service.store.connect() as db:
+            context = self.service.job_context(db, job, 'demo')
+        evidence = context['results'][0]['evidence']['components']
+        self.assertEqual(evidence[0]['package_id'], jdk['package_id'])
+        self.assertEqual(evidence[0]['version'], jdk['version'])
+        self.assertEqual(evidence[1]['status'], 'needs_review')
+        self.assertTrue(context['results'][0]['locked'])
+        runner = Mock(side_effect=[reply('verified',jdk), reply('verified',profile)])
+        self.service.executor = SSHExecutor(self.settings, runner=runner)
+        self.post(f'/jobs/{job}/devices/{result["results"][0]["device_id"]}/reconcile', {})
+        self.finish(job)
+        with self.service.store.connect() as db:
+            context = self.service.job_context(db, job, 'demo')
+        self.assertFalse(context['results'][0]['locked'])
+        self.assertEqual(context['results'][0]['status'], 'verified_after_review')
+        self.assertEqual(context['results'][0]['evidence']['version'], '2026-09')
+        self.assertEqual(len(context['results'][0]['evidence']['components']), 2)
+        pending = self.plan('1번 이클립스 설치')
+        self.post('/plans/confirm', self.ref(pending))
+        with self.service.store.connect(write=True) as db:
+            profile['dependencies'][0]['version'] = '21.0.13.9'
+            db.execute('UPDATE profiles SET data=? WHERE id=?', (dump(profile), identifier))
+        self.post('/jobs', self.ref(pending), 409)
+
+    def test_failed_jdk_requery_preserves_evidence_and_never_installs(self):
+        device = self.prepare_remote_fixture()
+        identifier = 'winget:EclipseFoundation.Eclipse.Java'
+        with self.service.store.connect(write=True) as db:
+            profile = self.service.store.profile(db, identifier)
+            profile['catalog_mode'] = profile['dependencies'][0]['catalog_mode'] = 'ssh'
+            db.execute('UPDATE profiles SET data=? WHERE id=?', (dump(profile), identifier))
+        jdk = profile['dependencies'][0]
+        payload = dict(status='verification_failed', device_uuid=device['device_uuid'], package_id=jdk['package_id'],
+                       version='21.0.13.10002', reason='version_mismatch', scope='machine', verification='package_inventory', student_verified=False)
+        responses = [dict(status=s, device_uuid=device['device_uuid']) for s in ('ready', 'missing')] + [payload]
+        runner = Mock(side_effect=[subprocess.CompletedProcess([], 0, json.dumps(r), '') for r in responses])
+        self.service.executor = SSHExecutor(self.settings, runner=runner)
+        job = self.execute(self.plan('1번 이클립스 설치'))
+        result = self.finish(job)
+        self.assertEqual(result['summary']['real_success'], 0)
+        self.assertEqual(runner.call_count, 3)  # Eclipse was never invoked after the JDK failure.
+        device_id = result['results'][0]['device_id']
+        with self.service.store.connect() as db:
+            context = self.service.job_context(db, job, 'demo')['results'][0]
+        self.assertEqual(context['reason'], 'version_mismatch')
+        component = context['evidence']['components'][0]
+        self.assertEqual(component['reason'], 'version_mismatch')
+        self.assertEqual(component['version'], '21.0.13.10002')
+        self.assertEqual(component['expected_version'], jdk['version'])
+        self.assertNotIn('scope_verified', component)
+        self.assertFalse(context['locked'])
+
+        # Probe both bundle parts, but no installation even when Eclipse is absent.
+        runner = Mock(side_effect=[subprocess.CompletedProcess([], 0, json.dumps(r), '') for r in
+                                  ({**payload, 'status':'invalid'}, dict(status='missing', device_uuid=device['device_uuid']))])
+        self.service.executor = SSHExecutor(self.settings, runner=runner)
+        with patch.object(SSHExecutor, 'run', side_effect=AssertionError('Requery must never install')):
+            self.post(f'/jobs/{job}/devices/{device_id}/reconcile', {})
+            result = self.finish(job)
+        self.assertEqual(runner.call_count, 2)
+        self.assertEqual([c['status'] for c in result['results'][0]['detail']['components']], ['verification_failed', 'not_installed'])
+        self.assertEqual(result['summary']['real_success'], 0)
+        with self.service.store.connect() as db:
+            self.assertIsNone(db.execute('SELECT 1 FROM locks').fetchone())
+
+        # A corrected JDK probe must not claim that the absent Eclipse was installed.
+        verified = {**payload, 'status':'verified', 'scope_verified':True,
+                    'product_code':'{EDA66F05-1E77-48BF-96D1-D74358434223}'}
+        verified.pop('reason')
+        runner = Mock(side_effect=[subprocess.CompletedProcess([], 0, json.dumps(r), '') for r in
+                                  (verified, dict(status='missing', device_uuid=device['device_uuid']))])
+        self.service.executor = SSHExecutor(self.settings, runner=runner)
+        with patch.object(SSHExecutor, 'run', side_effect=AssertionError('Requery must never install')):
+            self.post(f'/jobs/{job}/devices/{device_id}/reconcile', {})
+            result = self.finish(job)
+        self.assertEqual(runner.call_count, 2)
+        self.assertEqual(result['results'][0]['status'], 'not_installed')
+        self.assertEqual(result['summary']['real_success'], 0)
+        with self.service.store.connect() as db:
+            context = self.service.job_context(db, job, 'demo')['results'][0]
+        components = context['evidence']['components']
+        self.assertEqual([c['status'] for c in components], ['verified_after_review', 'not_installed'])
+        self.assertEqual(components[0]['version'], '21.0.13.10002')
+        self.assertEqual(components[0]['expected_version'], '21.0.13.102')
+        self.assertIs(components[0]['version_mapping_verified'], True)
+        self.assertNotIn('version_mapping_verified', components[1])
+
+    def test_failed_verification_requery_holds_lock_and_rejects_other_work(self):
+        self.service.executor = MockExecutor({1:'verification_failed'})
+        job = self.execute(self.plan('1번 Python 설치'))
+        device = self.finish(job)['results'][0]['device_id']
+        pending = self.plan('1번 Python 설치')
+        self.post('/plans/confirm', self.ref(pending))
+        with patch.object(self.service.pool, 'submit') as submit:
+            self.post(f'/jobs/{job}/devices/{device}/reconcile', {})
+            self.post(f'/jobs/{job}/devices/{device}/reconcile', {}, 409)
+            self.post('/jobs', self.ref(pending), 409)
+            self.assertEqual(submit.call_count, 1)
+            with self.service.store.connect() as db:
+                self.assertEqual(db.execute('SELECT job_id FROM locks WHERE device_id=?', (device,)).fetchone()[0], job)
+        self.service.store.recover()
+        self.post(f'/jobs/{job}/devices/{device}/reconcile', {})
+        self.assertEqual(self.finish(job)['results'][0]['status'], 'not_installed')
+
+        failed = self.execute(self.plan('1번 Python 설치'))
+        self.finish(failed)
+        with patch.object(self.service.pool, 'submit'):
+            newer = self.execute(self.plan('1번 Python 설치'))
+            self.post(f'/jobs/{failed}/devices/{device}/reconcile', {}, 409)
+        with self.service.store.connect() as db:
+            self.assertEqual(db.execute('SELECT job_id FROM locks WHERE device_id=?', (device,)).fetchone()[0], newer)
+
+    def test_explicit_requery_uses_current_configuration_without_reapproving_install(self):
+        device = self.prepare_remote_fixture()
+        self.service.executor = MockExecutor({1:'verification_failed'})
+        job = self.execute(self.plan('1번 Python 설치'))
+        result = self.finish(job)
+        device_id = result['results'][0]['device_id']
+        snapshot = result['plan']
+        snapshot['configuration'] = {device_id:'older-script-hash'}
+        with self.service.store.connect(write=True) as db:
+            db.execute('UPDATE plans SET snapshot=? WHERE id=(SELECT plan_id FROM jobs WHERE id=?)', (dump(snapshot), job))
+        payload = dict(status='verified', device_uuid=device['device_uuid'], version='3.14.7', example='42',
+                       pip='26.2.1', scope='remote_user', student_verified=False)
+        runner = Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(payload), ''))
+        self.service.executor = SSHExecutor(self.settings, runner=runner)
+        with patch.object(SSHExecutor, 'run', side_effect=AssertionError('Requery must never install')):
+            self.post(f'/jobs/{job}/devices/{device_id}/reconcile', {})
+            result = self.finish(job)
+        self.assertEqual(result['results'][0]['status'], 'verified_after_review')
+        self.assertEqual(result['plan']['configuration'], snapshot['configuration'])
+        self.assertEqual(runner.call_count, 1)
+
+    def test_queued_install_and_requery_reject_configuration_changes(self):
+        self.prepare_remote_fixture()
+        for review in (False, True):
+            with self.subTest(review=review):
+                self.service.executor = MockExecutor({1:'verification_failed'})
+                if review:
+                    job = self.execute(self.plan('1번 Python 설치'))
+                    device_id = self.finish(job)['results'][0]['device_id']
+                    with patch.object(self.service.pool, 'submit') as submit:
+                        self.post(f'/jobs/{job}/devices/{device_id}/reconcile', {})
+                else:
+                    with patch.object(self.service.pool, 'submit') as submit:
+                        job = self.execute(self.plan('1번 Python 설치'))
+                runner = Mock(side_effect=AssertionError('Changed settings must not reach SSH'))
+                self.service.executor = SSHExecutor(self.settings, runner=runner)
+                worker, *args = submit.call_args.args
+                with patch.object(self.settings, 'fingerprint', return_value='changed-after-request'):
+                    worker(*args)
+                result = self.finish(job)['results'][0]
+                self.assertEqual(result['status'], 'needs_review' if review else 'connection_failed')
+                self.assertEqual(result['detail']['reason'], 'configuration_error')
+                runner.assert_not_called()
+
+    def test_failed_job_requery_rejects_changed_registered_target(self):
+        self.service.executor = MockExecutor({1:'verification_failed'})
+        job = self.execute(self.plan('1번 Python 설치'))
+        device_id = self.finish(job)['results'][0]['device_id']
+        with self.service.store.connect() as db:
+            original = json.loads(db.execute('SELECT data FROM devices WHERE id=?', (device_id,)).fetchone()[0])
+        for field, value in dict(seat=99, device_uuid=str(uuid.uuid4()), host='192.0.2.99', port=2222,
+                                 credential_id='changed', approved_test_vm=not original['approved_test_vm']).items():
+            with self.subTest(field=field):
+                with self.service.store.connect(write=True) as db:
+                    db.execute('UPDATE devices SET data=? WHERE id=?', (dump({**original, field:value}), device_id))
+                with patch.object(self.service.pool, 'submit') as submit:
+                    self.post(f'/jobs/{job}/devices/{device_id}/reconcile', {}, 409)
+                    submit.assert_not_called()
+        with self.service.store.connect() as db:
+            self.assertIsNone(db.execute('SELECT 1 FROM locks WHERE device_id=?', (device_id,)).fetchone())
 
     def test_reboot_required_is_not_failed_or_success_and_retains_lock(self):
         device = self.prepare_remote_fixture()

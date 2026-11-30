@@ -3,6 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 from dotenv import dotenv_values
+from .models import WINGET_MSI_RELEASES
 
 ROOT = Path(__file__).resolve().parents[1]
 GATEWAY = 'https://factchat-cloud.mindlogic.ai/v1/gateway'
@@ -58,4 +59,4 @@ class Settings:
                         files[path] = [stat.st_size, stat.st_mtime_ns]
                     except OSError:
                         files[path] = None
-        return digest([self.ai, self.executor, credentials, files, scripts])
+        return digest([self.ai, self.executor, credentials, files, scripts, WINGET_MSI_RELEASES])

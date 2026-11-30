@@ -12,6 +12,85 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(shutil.which('powershell'), 'Windows PowerShell is required for script checks')
 class ScriptTests(unittest.TestCase):
+    def test_winget_inventory_failure_keeps_version_without_claiming_scope_check(self):
+        path = str(ROOT/'scripts/winget_task.ps1').replace("'", "''")
+        for phase, versions, status, reason in (
+                ('before', ['21.0.13.10002'], 'invalid', 'version_mismatch'),
+                ('after', ['21.0.13.10002'], 'verification_failed', 'version_mismatch'),
+                ('after', [], 'verification_failed', 'inventory_missing'),
+                ('after', ['21.0.13.102'] * 2, 'verification_failed', 'inventory_ambiguous'),
+                ('after', ['21.0.13.102'], 'installed', '')):
+            with self.subTest(phase=phase, versions=versions):
+                output = self.powershell(r'''
+$ErrorActionPreference='Stop'; $tokens=$null; $errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('__PATH__', [Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
+$fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Send-Result'},$true)
+. ([scriptblock]::Create($fn.Extent.Text))
+$fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Test-InstalledVersion'},$true)
+. ([scriptblock]::Create($fn.Extent.Text))
+$task=@($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.TryStatementAst] })[0]
+if ('__PHASE__' -eq 'before') {
+    $statements=@($task.Body.Statements | Where-Object { $_.Extent.Text.StartsWith('if ($installed.Count -gt 0)') })
+    if ($statements.Count -ne 1) { throw 'Preflight branch missing' }
+} else { $statements=@($task.Body.Statements | Select-Object -Last 4) }
+$actualUuid='fixture'; $config=[pscustomobject]@{package_id='EclipseAdoptium.Temurin.21.JDK';version='21.0.13.102';scope='machine';action='probe'}
+$versions=ConvertFrom-Json '__VERSIONS__'
+$installed=@($versions | ForEach-Object { [pscustomobject]@{InstalledVersion=$_} })
+function Test-InstalledScope { param($package)
+    if ($package.InstalledVersion -ne $config.version) { throw 'Scope check ran before exact version check' }
+    return $false
+}
+& ([scriptblock]::Create(($statements | ForEach-Object {$_.Extent.Text}) -join [Environment]::NewLine))
+'''.replace('__PATH__', path).replace('__PHASE__', phase).replace('__VERSIONS__', json.dumps(versions)))
+                result = json.loads(output[-1])
+                self.assertEqual(result['status'], status)
+                self.assertEqual(result.get('reason', ''), reason)
+                self.assertEqual(result['version'], versions[0] if len(versions) == 1 else '')
+                if reason:
+                    self.assertNotIn('scope_verified', result)
+                else:
+                    self.assertIs(result['scope_verified'], False)
+
+    def test_winget_calls_support_old_and_new_agreement_parameters(self):
+        path = str(ROOT/'scripts/winget_task.ps1').replace("'", "''")
+        for modern in (False, True):
+            with self.subTest(modern=modern):
+                output = self.powershell(r'''
+$ErrorActionPreference='Stop'; $tokens=$null; $errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('__PATH__', [Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
+$fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-AgreementOptions'},$true)
+. ([scriptblock]::Create($fn.Extent.Text))
+function Find-WinGetPackage { [CmdletBinding()] param($Query,$Id,$MatchOption,$Source,$Count __SOURCE__) return $PSBoundParameters }
+function Get-WinGetPackage { [CmdletBinding()] param($Id,$MatchOption,$Source __SOURCE__) return $PSBoundParameters }
+function Install-WinGetPackage { [CmdletBinding()] param($Id,$MatchOption,$Source,$Version,$Scope,$Mode __INSTALL__) return $PSBoundParameters }
+$config=[pscustomobject]@{query='Git.Git'; package_id='Git.Git'; version='2.49.0'}
+$scope='System'
+$agreements=Get-AgreementOptions 'Find-WinGetPackage'
+$getAgreements=Get-AgreementOptions 'Get-WinGetPackage'
+$installAgreements=Get-AgreementOptions 'Install-WinGetPackage'
+$commands=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -in @('Find-WinGetPackage','Get-WinGetPackage','Install-WinGetPackage')},$true))
+if ($commands.Count -ne 5) { throw 'Expected all production package calls' }
+foreach ($command in $commands) {
+    $bound=& ([scriptblock]::Create($command.Extent.Text))
+    if ($bound.Source -ne 'winget') { throw 'Wrong source' }
+    if ([bool]$bound.AcceptSourceAgreements -ne __MODERN__) { throw 'Source agreement not passed correctly' }
+    if ($command.GetCommandName() -eq 'Find-WinGetPackage' -and $bound.Query) {
+        if ($bound.Query -ne 'Git.Git' -or $bound.Count -ne 20) { throw 'Wrong search' }
+    } else {
+        if ($bound.Id -ne 'Git.Git' -or $bound.MatchOption -ne 'Equals') { throw 'Not exact package' }
+    }
+    if ($command.GetCommandName() -eq 'Install-WinGetPackage') {
+        if ($bound.Version -ne '2.49.0' -or $bound.Scope -ne 'System' -or $bound.Mode -ne 'Silent') { throw 'Wrong install' }
+        if ([bool]$bound.AcceptPackageAgreements -ne __MODERN__) { throw 'Package agreement not passed correctly' }
+    }
+}
+'package calls passed'
+'''.replace('__PATH__', path)
+                    .replace('__SOURCE__', ',[switch]$AcceptSourceAgreements' if modern else '')
+                    .replace('__INSTALL__', ',[switch]$AcceptSourceAgreements,[switch]$AcceptPackageAgreements' if modern else '')
+                    .replace('__MODERN__', '$true' if modern else '$false'))
+                self.assertIn('package calls passed', output)
+
     def test_effective_firewall_rejects_broad_rules_any_ports_ranges_and_disabled_profiles(self):
         quoted = str(ROOT/'scripts/prepare_pc.ps1').replace("'", "''")
         output = self.powershell(r"""
@@ -96,6 +175,40 @@ $tokens=$null; $parseErrors=$null
 [void][Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('{quoted}', [Text.Encoding]::UTF8), [ref]$tokens, [ref]$parseErrors)
 if ($parseErrors.Count) {{ throw 'PowerShell syntax error' }}
 """)
+
+    def test_start_menu_shortcut_is_idempotent_and_preserves_existing_commands(self):
+        path = str(ROOT/'scripts/winget_task.ps1').replace("'", "''")
+        with tempfile.TemporaryDirectory() as folder:
+            code = r'''
+$ErrorActionPreference='Stop'
+$tokens=$null; $errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('__PATH__', [Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
+foreach ($name in @('Assert-PlainPath','Set-StartMenuShortcut')) {
+    $fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
+    . ([scriptblock]::Create($fn.Extent.Text))
+}
+$target=Join-Path '__TEMP__' 'fixture.exe'
+$shortcut=Join-Path '__TEMP__' 'menu\Program.lnk'
+[IO.File]::WriteAllText($target, 'not executable')
+Set-StartMenuShortcut $target $shortcut
+$hash=(Get-FileHash -LiteralPath $shortcut).Hash
+Set-StartMenuShortcut $target $shortcut
+if ((Get-FileHash -LiteralPath $shortcut).Hash -ne $hash) { throw 'Rewrote an unchanged shortcut' }
+$shell=New-Object -ComObject WScript.Shell
+$link=$shell.CreateShortcut($shortcut)
+if ($link.TargetPath -ne $target -or $link.WorkingDirectory -ne '__TEMP__') { throw 'Wrong shortcut destination' }
+$link.Arguments='--unrelated'; $link.Save()
+[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($link)
+[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell)
+$hash=(Get-FileHash -LiteralPath $shortcut).Hash
+$rejected=$false
+try { Set-StartMenuShortcut $target $shortcut } catch { $rejected=$true }
+if (-not $rejected -or (Get-FileHash -LiteralPath $shortcut).Hash -ne $hash) { throw 'Existing command overwritten' }
+$rejected=$false
+try { Set-StartMenuShortcut ($target+'.missing') ($shortcut+'.missing.lnk') } catch { $rejected=$true }
+if (-not $rejected) { throw 'Missing executable accepted' }
+'''.replace('__PATH__', path).replace('__TEMP__', folder.replace("'", "''"))
+            self.powershell(code)
 
     def test_setup_consent_reprompts_and_cancels_before_mutation(self):
         path = str(ROOT/'scripts/prepare_pc.ps1').replace("'", "''")
@@ -226,6 +339,63 @@ foreach ($case in $cases) {
 """.replace('__PATH__', quoted))
         self.assertIn('scope cases passed: 7', output)
 
+    def test_reviewed_msi_checks_catalog_product_and_registry_before_and_after_install(self):
+        quoted = str(ROOT/'scripts/winget_task.ps1').replace("'", "''")
+        for phase in ('before', 'after'):
+            with self.subTest(phase=phase):
+                output = self.powershell(r'''
+$ErrorActionPreference='Stop'; $tokens=$null; $errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('__PATH__', [Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
+foreach ($name in @('Send-Result','Test-InstalledVersion','Test-InstalledScope')) {
+    $fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
+    . ([scriptblock]::Create($fn.Extent.Text))
+}
+$config=[pscustomobject]@{package_id='EclipseAdoptium.Temurin.21.JDK';version='21.0.13.102';scope='machine';action='probe';
+    msi_release=[pscustomobject]@{version='21.0.13.10002';product_code='{EDA66F05-1E77-48BF-96D1-D74358434223}';scope='machine'}}
+$actualUuid='fixture'
+$package=[pscustomobject]@{InstalledVersion='21.0.13.10002'}
+$package | Add-Member ScriptMethod GetPackageVersionInfo { param($version)
+    if ($version -cne '21.0.13.102') { throw 'Must query the requested catalog release' }
+    [pscustomobject]@{Id=$script:metadataId;ProductCodes=@($script:code)}
+}
+function Get-ItemProperty { param($LiteralPath,$ErrorAction)
+    if ($LiteralPath -ceq $script:path) { [pscustomobject]@{DisplayVersion=$script:version} }
+}
+$prefix='Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\'
+$script:metadataId=$config.package_id; $script:code=$config.msi_release.product_code.ToLowerInvariant()
+$script:version='21.0.13.10002'; $script:path=$prefix+$config.msi_release.product_code
+if (-not (Test-InstalledVersion $package) -or -not (Test-InstalledScope $package)) { throw 'Reviewed MSI was rejected' }
+$package.InstalledVersion='21.0.13.102'
+if (-not (Test-InstalledVersion $package)) { throw 'Catalog-normalized inventory rejected' }
+$package.InstalledVersion='21.0.13.10003'
+if (Test-InstalledVersion $package) { throw 'Unknown version accepted' }
+$package.InstalledVersion='21.0.13.10002'
+$script:version='21.0.13.102'
+if (Test-InstalledScope $package) { throw 'Registry must match the verified MSI version' }
+$script:version='21.0.13.10002'; $script:code='{00000000-0000-0000-0000-000000000000}'
+if (Test-InstalledScope $package) { throw 'Wrong catalog product accepted' }
+$script:code=$config.msi_release.product_code; $script:metadataId='Other.JDK'
+if (Test-InstalledScope $package) { throw 'Wrong catalog package accepted' }
+$script:metadataId=$config.package_id; $config.scope='remote_user'
+if (Test-InstalledScope $package) { throw 'Wrong scope accepted' }
+$config.scope='machine'; $script:path=$script:path.Replace('HKEY_LOCAL_MACHINE','HKEY_CURRENT_USER')
+if (Test-InstalledScope $package) { throw 'Wrong hive accepted' }
+$script:path=$prefix+$config.package_id+'_Microsoft.Winget.Source_8wekyb3d8bbwe'
+if (Test-InstalledScope $package) { throw 'Portable fallback accepted for reviewed MSI' }
+$script:path=$prefix+$script:code
+$task=@($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.TryStatementAst] })[0]
+$installed=@($package)
+if ('__PHASE__' -eq 'before') {
+    $statements=@($task.Body.Statements | Where-Object { $_.Extent.Text.StartsWith('if ($installed.Count -gt 0)') })
+} else { $statements=@($task.Body.Statements | Select-Object -Last 4) }
+& ([scriptblock]::Create(($statements | ForEach-Object {$_.Extent.Text}) -join [Environment]::NewLine))
+'''.replace('__PATH__', quoted).replace('__PHASE__', phase))
+                result = json.loads(output[-1])
+                self.assertEqual(result['status'], 'verified' if phase == 'before' else 'installed')
+                self.assertEqual(result['version'], '21.0.13.10002')
+                self.assertEqual(result['product_code'], '{EDA66F05-1E77-48BF-96D1-D74358434223}')
+                self.assertIs(result['scope_verified'], True)
+
     def test_winget_install_invocation_pins_id_version_scope_and_safety_flags(self):
         quoted = str(ROOT/'scripts/winget_task.ps1').replace("'", "''")
         for scope, expected in (('machine', 'System'), ('remote_user', 'User')):
@@ -234,8 +404,10 @@ foreach ($case in $cases) {
 $ErrorActionPreference='Stop'; $tokens=$null; $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('__PATH__', [Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
 $task=@($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.TryStatementAst] })[0]
-$statements=@($task.Body.Statements | Where-Object { $_.Extent.Text.StartsWith('$scope = if') -or $_.Extent.Text.StartsWith('$result = Install-WinGetPackage') })
-if ($statements.Count -ne 2) { throw 'Installation invocation not found' }
+$fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-AgreementOptions'},$true)
+. ([scriptblock]::Create($fn.Extent.Text))
+$statements=@($task.Body.Statements | Where-Object { $_.Extent.Text.StartsWith('$scope = if') -or $_.Extent.Text.StartsWith('$installAgreements =') -or $_.Extent.Text.StartsWith('$result = Install-WinGetPackage') })
+if ($statements.Count -ne 3) { throw 'Installation invocation not found' }
 function Install-WinGetPackage { param($Id,$MatchOption,$Source,$Version,$Scope,$Mode,[switch]$AcceptSourceAgreements,[switch]$AcceptPackageAgreements)
     $script:captured=@{id=$Id;match=$MatchOption;source=$Source;version=$Version;scope=$Scope;mode=$Mode;sourceAgreement=[bool]$AcceptSourceAgreements;packageAgreement=[bool]$AcceptPackageAgreements;extra=@($args)}
 }
@@ -245,6 +417,48 @@ $script:captured | ConvertTo-Json -Compress
 """.replace('__PATH__', quoted).replace('__SCOPE__', scope))
                 self.assertEqual(json.loads(output[-1]), dict(id='Git.Git', match='Equals', source='winget', version='2.49.0',
                     scope=expected, mode='Silent', sourceAgreement=True, packageAgreement=True, extra=[]))
+
+    def test_winget_manifest_without_product_code_and_portable_scope(self):
+        quoted = str(ROOT/'scripts/winget_task.ps1').replace("'", "''")
+        output = self.powershell(r'''
+$ErrorActionPreference='Stop'; $tokens=$null; $errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('__PATH__', [Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
+$fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Test-InstalledScope'},$true)
+. ([scriptblock]::Create($fn.Extent.Text))
+function Get-ItemProperty { param($LiteralPath,$ErrorAction)
+    if ($LiteralPath -ceq $script:installedPath) { $script:entry }
+}
+$package=New-Object psobject
+$package | Add-Member ScriptMethod GetPackageVersionInfo { param($version) [pscustomobject]@{Id=$script:metadataId;ProductCodes=@()} }
+$prefix='Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\'
+$config=[pscustomobject]@{package_id='Git.Git';version='2.56.1';scope='machine'}
+$script:metadataId=$config.package_id
+$script:installedPath=$prefix+'Git_is1'; $script:entry=[pscustomobject]@{DisplayVersion='2.56.1'}
+if (-not (Test-InstalledScope $package)) { throw 'Git manifest fallback failed' }
+$config.scope='remote_user'
+if (Test-InstalledScope $package) { throw 'Wrong hive accepted' }
+$config.scope='machine'; $script:metadataId='Fake.App'
+if (Test-InstalledScope $package) { throw 'Wrong metadata accepted' }
+$config.package_id='Microsoft.VisualStudioCode'; $script:metadataId=$config.package_id
+$config.version='1.148.0'; $script:entry.DisplayVersion='1.148.0'
+$script:installedPath=$prefix+'{EA457B21-F73E-494C-ACAB-524FDE069978}_is1'
+if (-not (Test-InstalledScope $package)) { throw 'VS Code manifest fallback failed' }
+$script:entry.DisplayVersion='1.147.0'
+if (Test-InstalledScope $package) { throw 'Wrong version accepted' }
+$config.package_id='EclipseFoundation.Eclipse.Java'; $script:metadataId=$config.package_id; $config.version='2026-09'
+$script:installedPath=$prefix+$config.package_id+'_Microsoft.Winget.Source_8wekyb3d8bbwe'
+$script:entry=[pscustomobject]@{DisplayVersion='2026-09';WinGetPackageIdentifier=$config.package_id;WinGetSourceIdentifier='Microsoft.Winget.Source_8wekyb3d8bbwe';WinGetInstallerType='portable'}
+if (-not (Test-InstalledScope $package)) { throw 'Portable inventory failed' }
+foreach ($field in @('WinGetPackageIdentifier','WinGetSourceIdentifier','WinGetInstallerType')) {
+    $saved=$script:entry.$field; $script:entry.$field='Wrong'
+    if (Test-InstalledScope $package) { throw ('Untrusted portable metadata accepted: '+$field) }
+    $script:entry.$field=$saved
+}
+$config.package_id='Fake.App'; $script:metadataId=$config.package_id
+if (Test-InstalledScope $package) { throw 'Unknown package matched a default' }
+'default scope verification passed'
+'''.replace('__PATH__', quoted))
+        self.assertIn('default scope verification passed', output)
 
     def test_pc_setup_does_not_claim_ready_when_windows_requests_restart(self):
         quoted = str(ROOT/'scripts/prepare_pc.ps1').replace("'", "''")

@@ -6,7 +6,7 @@ import json
 import re
 from .ai import AIError, Interpreter, reject_secrets
 from .models import AIResult
-from .executors import SSHExecutor
+from .executors import SSHExecutor, VERIFICATION_MESSAGES
 from .settings import digest
 from .storage import Conflict, dump, now, uid
 
@@ -42,18 +42,38 @@ class Service:
         timeline = [dict(stage=e['stage'], at=e['created']) for e in reversed(events)
                     if e['stage'] in JOB_STATES | {'connection','preflight','install','verification','reconcile'}]
         evidence = {}
-        for key in ('version', 'pip'):
-            if isinstance(detail.get(key), str) and re.fullmatch(r'[0-9]+(?:\.[0-9]+){1,3}', detail[key]):
+        for key in ('version', 'expected_version', 'pip'):
+            pattern = r'[0-9]+(?:\.[0-9]+){1,3}' if key == 'pip' else r'[0-9][0-9A-Za-z._+-]{0,63}'
+            if isinstance(detail.get(key), str) and re.fullmatch(pattern, detail[key]):
                 evidence[key] = detail[key]
         if detail.get('example') == '42':
             evidence['example'] = '42'
         if type(detail.get('installer_exit_code')) is int:
             evidence['installer_exit_code'] = detail['installer_exit_code']
-        for key in ('scope_verified', 'student_verified'):
+        for key in ('scope_verified', 'student_verified', 'version_mapping_verified'):
             if type(detail.get(key)) is bool:
                 evidence[key] = detail[key]
+        if detail.get('verification') == 'package_inventory':
+            evidence['verification'] = 'package_inventory'
+        components = []
+        for component in detail.get('components', [])[:2]:
+            if not isinstance(component, dict) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]{1,100}', str(component.get('package_id', ''))):
+                continue
+            component_evidence = dict(package_id=component['package_id'], status=component['status'] if component.get('status') in JOB_STATES else 'unknown')
+            for key in ('version', 'expected_version'):
+                if isinstance(component.get(key), str) and re.fullmatch(r'[0-9][0-9A-Za-z._+-]{0,63}', component[key]):
+                    component_evidence[key] = component[key]
+            if isinstance(component.get('reason'), str) and component['reason'] in JOB_STATES | VERIFICATION_MESSAGES.keys():
+                component_evidence['reason'] = component['reason']
+            if type(component.get('scope_verified')) is bool:
+                component_evidence['scope_verified'] = component['scope_verified']
+            if component.get('version_mapping_verified') is True:
+                component_evidence['version_mapping_verified'] = True
+            components.append(component_evidence)
+        if components:
+            evidence['components'] = components
         return dict(seat=item['seat'], status=item['status'] if item['status'] in JOB_STATES else 'unknown',
-            reason=reason if isinstance(reason, str) and reason in JOB_STATES else '',
+            reason=reason if isinstance(reason, str) and reason in JOB_STATES | VERIFICATION_MESSAGES.keys() else '',
             stage=timeline[-1]['stage'] if timeline else '', evidence=evidence, timeline=timeline,
             recorded_at=events[0]['created'] if events else None,
             locked=bool(db.execute('SELECT 1 FROM locks WHERE device_id=?', (item['device_id'],)).fetchone()))
@@ -98,7 +118,7 @@ class Service:
                 result = self.result_context(db, item['job_id'], item)
                 result.update(seat=item['original_seat'], recorded_seat=item['seat'], job_created=item['created'],
                     profile={k:newer[k] for k in ('id','name','version','scope')},
-                    same_profile=all(plan['profile'].get(k) == newer.get(k) for k in ('id','version','scope','engine','package_id','executable')),
+                    same_profile=all(plan['profile'].get(k) == newer.get(k) for k in ('id','version','scope','engine','package_id','executable','dependencies')),
                     same_connection=original[item['original_seat']]['credential_id'] == newer_device['credential_id'])
                 context['later_results'].append(result)
             recent = db.execute('''SELECT jobs.id FROM jobs JOIN plans ON jobs.plan_id=plans.id
@@ -172,7 +192,7 @@ class Service:
                     seats = catalog['seats'] if result.all_seats else result.seats
                     profile = next((p for p in catalog['profiles'] if p['id'] == result.profile), None)
                     if result.status == 'answer':
-                        response.update(question=result.question or '궁금한 내용이나 화면에 나온 문제를 편하게 알려 주세요.')
+                        return self.store.finish_turn(db, conversation_id, version, response)
                     elif result.unsupported or result.status == 'unsupported':
                         response.update(status='unsupported', question=result.question or '목록에 없는 프로그램은 추가 요청으로 남길 수 있습니다. 삭제·업데이트는 지원하지 않습니다.')
                     elif not lab:
@@ -292,7 +312,7 @@ class Service:
             self.pool.submit(self.run_seat, job, device, snapshot['profile'], False)
         return {'job_id': job, 'created': True}
 
-    def run_seat(self, job, device, profile, review):
+    def run_seat(self, job, device, profile, review, review_configuration=None):
         def emit(stage, message):
             with self.store.connect(write=True) as db:
                 self.store.event(db, job, device['id'], stage, message)
@@ -303,7 +323,8 @@ class Service:
             if isinstance(engine, SSHExecutor):
                 with self.store.connect() as db:
                     snapshot = json.loads(db.execute('SELECT snapshot FROM plans JOIN jobs ON plans.id=jobs.plan_id WHERE jobs.id=?', (job,)).fetchone()[0])
-                engine = SSHExecutor(self.settings, engine.runner, expected_configuration=snapshot['configuration'])
+                configuration = review_configuration if review and review_configuration is not None else snapshot['configuration']
+                engine = SSHExecutor(self.settings, engine.runner, expected_configuration=configuration)
             result = (engine.reconcile(device, profile, emit) if review else engine.run(device, profile, emit))
         except Exception:
             result = {'status': 'needs_review', 'message': '작업 처리 중 오류. 실제 상태 확인 전 재실행 금지.'}
@@ -320,13 +341,25 @@ class Service:
     def reconcile(self, job, device_id):
         with self.store.connect(write=True) as db:
             row = db.execute('SELECT * FROM results WHERE job_id=? AND device_id=?', (job, device_id)).fetchone()
-            if not row or row['status'] != 'needs_review':
-                raise Conflict('확인 필요한 결과만 재조회할 수 있습니다.')
+            if not row or row['status'] not in ('needs_review', 'verification_failed'):
+                raise Conflict('확인 필요 또는 검증 실패 결과만 재조회할 수 있습니다.')
             snapshot = json.loads(db.execute('SELECT snapshot FROM plans JOIN jobs ON plans.id=jobs.plan_id WHERE jobs.id=?', (job,)).fetchone()[0])
             if snapshot['mode'] != self.settings.executor:
                 raise Conflict('원래 실행 모드로 서버를 시작하세요.')
             device = next(d for d in snapshot['devices'] if d['id'] == device_id)
+            registered = next((d for d in self.store.devices(db, snapshot['lab_id']) if d['id'] == device_id), None)
+            fields = ('seat', 'device_uuid', 'host', 'port', 'credential_id', 'approved_test_vm')
+            if not registered or any(registered[key] != device[key] for key in fields):
+                raise Conflict('이 작업 이후 PC 등록 정보가 변경되었습니다. PC 연결 화면에서 현재 대상을 확인하세요.')
+            lock = db.execute('SELECT job_id FROM locks WHERE device_id=?', (device_id,)).fetchone()
+            if lock and lock['job_id'] != job:
+                raise Conflict('이 PC의 다른 작업을 먼저 확인하세요. 동시에 상태를 재조회할 수 없습니다.')
+            if not lock:
+                db.execute('INSERT INTO locks(device_id,job_id) VALUES(?,?)', (device_id, job))
+            # A new read-only request uses current code/settings; installation keeps its approved snapshot.
+            configuration = {device_id: self.settings.fingerprint(device['credential_id'])}
+            self.store.event(db, job, device_id, 'reconcile', '현재 연결 설정으로 설치 상태만 재조회합니다. 설치 명령은 보내지 않습니다.')
             db.execute("UPDATE results SET status='checking' WHERE job_id=? AND device_id=?", (job, device_id))
             db.execute("UPDATE jobs SET state='running' WHERE id=?", (job,))
-        self.pool.submit(self.run_seat, job, device, snapshot['profile'], True)
+        self.pool.submit(self.run_seat, job, device, snapshot['profile'], True, configuration)
         return {'status': 'checking'}

@@ -108,6 +108,14 @@ class AITests(unittest.TestCase):
         data['usage'] = None
         self.assertEqual(self.interpreter(lambda req: httpx.Response(200, json=data)).interpret([], {})._ai_call['usage'], {})
 
+    def test_empty_answer_is_an_error_even_when_provider_reports_completion(self):
+        for text in ('', ' \n\t\u3000'):
+            with self.subTest(text=text):
+                data = response(json.dumps({**result(), 'status':'answer', 'question':text}))
+                with self.assertRaises(AIError) as error:
+                    self.interpreter(lambda req: httpx.Response(200, json=data)).interpret([], {})
+                self.assertEqual(error.exception.code, 'response_invalid')
+
     def test_long_faq_survives_provider_api_and_conversation_reload(self):
         text = 'FAQ 초안\n\n' + '확인된 근거: 저장된 검증 결과이며 실시간 점검 결과는 아닙니다.\n' * 50 + '\n해결 확인 기준: 이후 검증이 완료된 기록이 있으므로 추가 설치는 필요하지 않습니다.'
         self.assertGreater(len(text), 1200)
