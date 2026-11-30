@@ -16,6 +16,8 @@ export default function App() {
   const [jobDetail, setJobDetail] = useState(null);
   const [lab, setLab] = useState(localStorage.getItem('installone-lab') || '');
   const [conversation, setConversation] = useState(null);
+  const [draft, setDraft] = useState(null);
+  const [turnState, setTurnState] = useState(null);
   const [discussionJob, setDiscussionJob] = useState(null);
   const [selected, setSelected] = useState(localStorage.getItem('installone-history'));
   const [page, setPage] = useState(() => {
@@ -43,6 +45,19 @@ export default function App() {
     setBusy(true); setError('');
     try { await action(); } catch (err) { setError(err.message); } finally { setBusy(false); }
   }
+  async function sendTurn(request, action = 'AI 답변') {
+    setTurnState({ status: 'pending', text: request.text, action });
+    try {
+      const response = await api('/conversations/turn', request);
+      setConversation(response);
+      localStorage.setItem('installone-conversation', response.conversation_id);
+      setTurnState({ status: response.status === 'ai_error' ? 'error' : 'complete', action });
+      return response;
+    } catch (err) {
+      setTurnState({ status: 'error', action });
+      throw err;
+    }
+  }
   useEffect(() => {
     async function load() {
       await refresh();
@@ -66,7 +81,10 @@ export default function App() {
   useEffect(() => {
     if (conversation?.status !== 'interpreting') return;
     const timer = setTimeout(() => api('/conversations/' + conversation.conversation_id)
-      .then(setConversation).catch(err => setError(err.message)), 1200);
+      .then(response => {
+        setConversation(response);
+        if (response.status !== 'interpreting') setTurnState({ status: response.status === 'ai_error' ? 'error' : 'complete', action: 'AI 답변' });
+      }).catch(err => setError(err.message)), 1200);
     return () => clearTimeout(timer);
   }, [conversation]);
   const running = jobs.some(j => j.state === 'running');
@@ -99,6 +117,7 @@ export default function App() {
       await api('/plans/discard', { plan_id: conversation.plan_id, version: conversation.plan_version });
     }
     setConversation(null); localStorage.removeItem('installone-conversation'); setDiscussionJob(null);
+    setTurnState(null);
   }
   async function selectLab(value) {
     await newConversation();
@@ -112,9 +131,25 @@ export default function App() {
   }
   async function resumeConversation(record) {
     const restored = await api('/conversations/' + record.conversation_id);
+    setTurnState(null);
     setConversation(restored); setDiscussionJob(restored.job_id || null);
     setLab(restored.lab_id || lab); localStorage.setItem('installone-lab', restored.lab_id || lab);
     localStorage.setItem('installone-conversation', restored.conversation_id); setPage('install');
+  }
+  async function discussJob(job, text) {
+    setTurnState(null);
+    const linked = job.conversations?.find(c => c.job_id === job.id);
+    const restored = linked ? await api('/conversations/' + linked.conversation_id) : null;
+    if (!restored) await newConversation();
+    setDiscussionJob(job.id); setPage('install');
+    if (restored) {
+      setConversation(restored);
+      localStorage.setItem('installone-conversation', restored.conversation_id);
+    }
+    if (text) {
+      await sendTurn({ text, lab_id: job.plan.lab_id, job_id: job.id,
+        conversation_id: restored?.conversation_id || null, version: restored?.version || 0 }, '결과·원인 설명');
+    }
   }
   const pages = [['install', '프로그램 설치', Plus], ['history', '작업 내역', Clock3], ['pcs', 'PC 연결', Monitor], ['labs', '실습실 관리', Layers], ['programs', '프로그램 관리', Package]];
   const mock = catalog?.server.executor === 'mock';
@@ -136,10 +171,10 @@ export default function App() {
         {archived && (page !== 'install' || catalog.labs.length > 0) && <section className="panel">삭제한 실습실입니다. 작업 내역에서 기록을 확인하거나 다른 실습실을 선택하세요.</section>}
         {(page === 'pcs' || (page === 'install' && !catalog.labs.length)) && <LabCreate first={page === 'install'} busy={busy} run={run} onCreate={createLab}/>}
         {page === 'install' && catalog.labs.length > 0 && !archived && <div className="install-layout"><div><ol className="steps"><li className={lab ? 'done' : 'current'}><span>1</span>실습실 선택</li><li className={conversation?.status === 'ready' ? 'done' : 'current'}><span>2</span>프로그램 요청</li><li className={conversation?.status === 'ready' ? 'current' : ''}><span>3</span>확인 후 설치</li></ol>
-          {discussionId && labJobs.some(j => j.id === discussionId) && !contextJob ? <div className="panel">작업 결과를 불러오고 있어요…</div> : <Conversation key={`${lab}:${conversation?.conversation_id || contextJob?.id || 'new'}`} lab={lab} profiles={catalog.profiles} conversation={conversation} setConversation={setConversation} busy={busy || conversation?.status === 'interpreting'} run={run} job={contextJob} refresh={refresh} onNew={newConversation} onPrograms={() => setPage('programs')} onJob={async id => { setSelected(id); setConversation(await api('/conversations/' + conversation.conversation_id)); setDiscussionJob(id); await refresh(); setPage('history'); }}/>}
+          {discussionId && labJobs.some(j => j.id === discussionId) && !contextJob ? <div className="panel">작업 결과를 불러오고 있어요…</div> : <Conversation key={`${lab}:${conversation?.conversation_id || contextJob?.id || 'new'}`} lab={lab} profiles={catalog.profiles} conversation={conversation} draft={draft} setDraft={setDraft} sendTurn={sendTurn} turnState={turnState} busy={busy || conversation?.status === 'interpreting'} run={run} job={contextJob} refresh={refresh} onNew={newConversation} onPrograms={() => setPage('programs')} onJob={async id => { setSelected(id); setConversation(await api('/conversations/' + conversation.conversation_id)); setDiscussionJob(id); await refresh(); setPage('history'); }}/>}
           <div className="help-line"><span>새 PC를 연결하시나요?</span><button className="text-button" onClick={() => setPage('pcs')}>처음 한 번만 연결 준비 <ArrowUpRight size={15}/></button></div></div>
           <Seats devices={devices} mock={mock} onManage={() => setPage('pcs')}/></div>}
-        {page === 'history' && <History archived={archived} conversations={conversations.filter(c => c.lab_id === lab)} onResume={record => run(() => resumeConversation(record))} jobs={labJobs} detail={jobDetail} selected={selected} setSelected={setSelected} busy={busy} run={run} refresh={refresh} onDiscuss={job => run(async () => { const linked = job.conversations?.find(c => c.job_id === job.id); if (linked) await resumeConversation(linked); else { await newConversation(); setDiscussionJob(job.id); setPage('install'); } })}/>}
+        {page === 'history' && <History key={lab} archived={archived} conversations={conversations.filter(c => c.lab_id === lab)} onResume={record => run(() => resumeConversation(record))} jobs={labJobs} detail={jobDetail} selected={selected} setSelected={setSelected} busy={busy} run={run} refresh={refresh} onDiscuss={(job, text) => run(() => discussJob(job, text))}/>}
         {page === 'pcs' && lab && !archived && <Admin key={lab} catalog={catalog} lab={lab} devices={devices} busy={busy} run={run} refresh={refreshCatalog} onManageLabs={() => setPage('labs')}/>}
         {page === 'labs' && <Labs onAdd={() => setPage('pcs')} catalog={catalog} busy={busy} run={run} refresh={refreshCatalog} onManage={async id => { await selectLab(id); setPage('pcs'); }} onRemoved={async id => { if (id === lab) await selectLab(''); }}/>}
         {page === 'programs' && <Programs key={lab} catalog={catalog} devices={devices} busy={busy} run={run} refresh={refresh}/>}

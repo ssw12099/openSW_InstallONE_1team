@@ -1,6 +1,7 @@
 """Own a mock server and isolated Edge process; never attach to personal browser profiles."""
 import json
 import os
+import secrets
 from pathlib import Path
 import shutil
 import socket
@@ -47,6 +48,8 @@ def main():
     (ROOT/'runtime').mkdir(exist_ok=True)
     folder = Path(tempfile.mkdtemp(prefix='ui-run-', dir=ROOT/'runtime'))
     app = create_app(folder/'mock.sqlite3', Settings(env_path=folder/'.env'))
+    password = secrets.token_urlsafe(24)
+    app.state.auth.configure(password)
     server = uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=8765, access_log=False, log_level='error', proxy_headers=False))
     thread = threading.Thread(target=server.run, daemon=True)
     process = None
@@ -67,7 +70,7 @@ def main():
                 raise RuntimeError('Isolated server/browser startup failed')
             time.sleep(.1)
         report['targets_before'] = targets()
-        env = {**os.environ, 'INSTALLONE_UI_OUTPUT_DIR': str(folder)}
+        env = {**os.environ, 'INSTALLONE_UI_OUTPUT_DIR': str(folder), 'INSTALLONE_UI_PASSWORD': password}
         completed = subprocess.run([node, 'ui-smoke.mjs'], cwd=ROOT/'frontend', env=env, timeout=240,
                                    capture_output=True, encoding='utf-8', creationflags=no_window)
         (folder/'smoke.log').write_text(completed.stdout + completed.stderr, encoding='utf-8')

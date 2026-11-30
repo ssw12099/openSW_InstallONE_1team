@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -11,6 +12,71 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(shutil.which('powershell'), 'Windows PowerShell is required for script checks')
 class ScriptTests(unittest.TestCase):
+    def test_effective_firewall_rejects_broad_rules_any_ports_ranges_and_disabled_profiles(self):
+        quoted = str(ROOT/'scripts/prepare_pc.ps1').replace("'", "''")
+        output = self.powershell(r"""
+$ErrorActionPreference='Stop'; $tokens=$null; $errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('__PATH__', [Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
+$fn=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Assert-RestrictedFirewall'},$true))[0]
+. ([scriptblock]::Create($fn.Extent.Text))
+function Get-NetFirewallProfile { param($PolicyStore)
+    if ($PolicyStore -ne 'ActiveStore') { throw 'Must inspect effective policy' }
+    1..3 | ForEach-Object { [pscustomobject]@{Enabled=$script:enabled; DefaultInboundAction=$script:defaultAction} }
+}
+function Get-NetFirewallRule { param($PolicyStore,$Enabled,$Direction,$Action)
+    if ($PolicyStore -ne 'ActiveStore') { throw 'Must include GPO' }
+    [pscustomobject]@{Name='fixture-rule'}
+}
+function Get-NetFirewallPortFilter { param([Parameter(ValueFromPipeline)]$Rule) process { [pscustomobject]@{Protocol=$script:protocol; LocalPort=$script:ports} } }
+function Get-NetFirewallApplicationFilter { param([Parameter(ValueFromPipeline)]$Rule) process { [pscustomobject]@{Program=$script:program} } }
+function Get-NetFirewallServiceFilter { param([Parameter(ValueFromPipeline)]$Rule) process { [pscustomobject]@{Service='Any'} } }
+function Get-NetFirewallAddressFilter { param([Parameter(ValueFromPipeline)]$Rule) process { [pscustomobject]@{RemoteAddress=$script:remote} } }
+$cases=@(
+ @('TCP','22','192.168.0.2','Any','True','Block',$true),
+ @('TCP','22','Any','Any','True','Block',$false),
+ @('TCP','Any','LocalSubnet','Any','True','Block',$false),
+ @('TCP','20-30','Any','Any','True','Block',$false),
+ @('Any','Any','Any','Any','True','Block',$false),
+ @('TCP','2222','Any','Any','True','Block',$true),
+ @('UDP','22','Any','Any','True','Block',$true),
+ @('TCP','Any','Any','C:\OtherService.exe','True','Block',$true),
+ @('TCP','22','192.168.0.2/32','Any','True','Block',$true),
+ @('TCP','22','192.168.0.0/24','Any','True','Block',$false),
+ @('TCP','22','192.168.0.2','Any','False','Block',$false),
+ @('TCP','22','192.168.0.2','Any','True','Allow',$false)
+)
+foreach ($case in $cases) {
+    $script:protocol,$script:ports,$script:remote,$script:program,$script:enabled,$script:defaultAction,$expected=$case
+    $actual=$true
+    try { Assert-RestrictedFirewall '192.168.0.2' } catch { $actual=$false }
+    if ($actual -ne $expected) { throw ('Firewall result differs: '+($case -join ',')) }
+}
+'effective firewall cases passed: 12'
+""".replace('__PATH__', quoted))
+        self.assertIn('effective firewall cases passed: 12', output)
+
+    def test_sshd_effective_policy_rejects_password_extra_users_and_forwarding(self):
+        quoted = str(ROOT/'scripts/prepare_pc.ps1').replace("'", "''")
+        output = self.powershell(r"""
+$ErrorActionPreference='Stop'; $tokens=$null; $errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('__PATH__', [Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
+$fn=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Assert-SshPolicy'},$true))[0]
+. ([scriptblock]::Create($fn.Extent.Text))
+$valid=@('port 22','pubkeyauthentication yes','passwordauthentication no','authenticationmethods publickey',
+'allowusers installone','authorizedkeysfile __PROGRAMDATA__/ssh/installone_authorized_keys',
+'allowtcpforwarding no','allowagentforwarding no','permittunnel no')
+Assert-SshPolicy $valid 'InstallONE'
+foreach ($changed in @('passwordauthentication yes','allowusers installone other','port 2222','authenticationmethods any','allowtcpforwarding yes','authorizedkeysfile .ssh/authorized_keys')) {
+    $key=($changed -split ' ')[0]
+    $invalid=@($valid | Where-Object { -not $_.StartsWith($key+' ') }) + $changed
+    $rejected=$false
+    try { Assert-SshPolicy $invalid 'installone' } catch { $rejected=$true }
+    if (-not $rejected) { throw ('Unsafe policy accepted: '+$changed) }
+}
+'effective ssh policies passed: 7'
+""".replace('__PATH__', quoted))
+        self.assertIn('effective ssh policies passed: 7', output)
+
     def powershell(self, code):
         code = "$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); $OutputEncoding=[Console]::OutputEncoding\n" + code
         result = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-EncodedCommand',
@@ -30,6 +96,38 @@ $tokens=$null; $parseErrors=$null
 [void][Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('{quoted}', [Text.Encoding]::UTF8), [ref]$tokens, [ref]$parseErrors)
 if ($parseErrors.Count) {{ throw 'PowerShell syntax error' }}
 """)
+
+    def test_setup_consent_reprompts_and_cancels_before_mutation(self):
+        path = str(ROOT/'scripts/prepare_pc.ps1').replace("'", "''")
+        for answers, cancelled in ((['YES'], False), (['yes'], False), ([' Yes '], False),
+                                   (['', 'maybe', 'y', 'yes'], False), (['NO'], True),
+                                   (['no'], True), ([' No '], True), (['wrong', 'no'], True)):
+            with self.subTest(answers=answers):
+                code = r'''
+$ErrorActionPreference='Stop'
+$tokens=$null; $errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('__PATH__', [Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
+$task=@($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.TryStatementAst] })[0]
+$loop=@($task.Body.Statements | Where-Object { $_ -is [Management.Automation.Language.WhileStatementAst] })
+if ($errors.Count -or $loop.Count -ne 1) { throw 'Consent loop not found' }
+$stamp=@($task.Body.Statements | Where-Object { $_.Extent.Text.StartsWith('$stamp =') })[0]
+if ($loop[0].Extent.EndOffset -ge $stamp.Extent.StartOffset) { throw 'Consent must precede settings changes' }
+$script:answers=[Collections.Generic.Queue[string]]::new()
+foreach ($a in (ConvertFrom-Json '__ANSWERS__')) { $script:answers.Enqueue([string]$a) }
+function Read-Host {
+    if (-not $script:answers.Count) { throw 'Unexpected extra prompt' }
+    Write-Output $script:answers.Dequeue()
+}
+function Write-Host { }
+Invoke-Expression $loop[0].Extent.Text
+if ($script:answers.Count) { throw 'Invalid input was incorrectly accepted' }
+Write-Output 'approved'
+'''.replace('__PATH__', path).replace('__ANSWERS__', json.dumps(answers))
+                completed = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-EncodedCommand',
+                    base64.b64encode(code.encode('utf-16le')).decode()], capture_output=True, timeout=15,
+                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                self.assertEqual(completed.returncode, 2 if cancelled else 0, completed.stderr.decode(errors='replace'))
+                self.assertEqual(completed.stdout.strip(), b'' if cancelled else b'approved')
 
     def test_actual_python_start_process_arguments_disable_reboot(self):
         quoted = str(ROOT/'scripts/python_task.ps1').replace("'", "''")
@@ -150,22 +248,24 @@ $script:captured | ConvertTo-Json -Compress
 
     def test_pc_setup_does_not_claim_ready_when_windows_requests_restart(self):
         quoted = str(ROOT/'scripts/prepare_pc.ps1').replace("'", "''")
+        temporary = self.enterContext(tempfile.TemporaryDirectory())
         output = self.powershell(r"""
 $ErrorActionPreference='Stop'; $tokens=$null; $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('__PATH__', [Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
 $condition=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.IfStatementAst] -and $node.Extent.Text.StartsWith('if (Get-Service sshd')},$true))[0]
 if (-not $condition.ElseClause) { throw 'Setup capability block missing' }
 function Add-WindowsCapability { [pscustomobject]@{RestartNeeded=$true} }
+function Test-Path { return $false }
+function Set-PrivateAcl { }
 function Get-NetFirewallRule { }
 function Disable-NetFirewallRule { }
 function New-NetFirewallRule { }
-function Set-Content { $script:stampWritten=$true }
-$setup=@{controller_ip='192.0.2.1'}; $stamp='fixture-only'
-$stopped=$false; $script:stampWritten=$false
+$setup=@{controller_ip='192.0.2.1'}; $stamp='__TEMP__/stamp.json'; $folder='__TEMP__/ssh'
+$stopped=$false
 try { & ([scriptblock]::Create(($condition.ElseClause.Statements | ForEach-Object {$_.Extent.Text}) -join [Environment]::NewLine)) }
-catch { $stopped=$true }
-if (-not $script:stampWritten) { throw 'Setup failed before the restart check' }
+catch { if ($_.Exception.Message -notmatch '재부팅') { throw }; $stopped=$true }
+if (-not [IO.File]::Exists($stamp) -or (Get-Content -LiteralPath $stamp -Raw | ConvertFrom-Json).controller_ip -ne '192.0.2.1') { throw 'Setup failed before the restart check' }
 if (-not $stopped) { throw 'Restart requirement was silently discarded' }
 'restart requires review'
-""".replace('__PATH__', quoted))
+""".replace('__PATH__', quoted).replace('__TEMP__', temporary.replace("'", "''")))
         self.assertIn('restart requires review', output)

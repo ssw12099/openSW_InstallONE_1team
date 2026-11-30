@@ -1,5 +1,7 @@
+from auth_fixture import login
 """Offline API, database, concurrency and provider-contract regression checks."""
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 import json
 import os
 import subprocess
@@ -48,6 +50,7 @@ class APITests(unittest.TestCase):
         self.app = create_app(self.path, self.settings)
         self.client = TestClient(self.app, base_url='http://127.0.0.1:8765')
         self.client.__enter__()
+        login(self.client)
         self.addCleanup(self.client.__exit__, None, None, None)
         self.catalog = self.client.get('/api/catalog').json()
         self.headers = {'X-InstallONE-Token': self.catalog['token']}
@@ -405,6 +408,7 @@ class APITests(unittest.TestCase):
         dbpath = Path(self.tmp.name) / 'restart.sqlite3'
         first_app = create_app(dbpath, self.settings)
         with TestClient(first_app, base_url='http://127.0.0.1') as first:
+            login(first)
             token = first.get('/api/catalog').json()['token']
             headers = {'X-InstallONE-Token': token}
             response = first.post('/api/conversations/turn', json={'text':'1번 Python 설치', 'lab_id':'demo'}, headers=headers).json()
@@ -413,6 +417,7 @@ class APITests(unittest.TestCase):
             with patch.object(first_app.state.service.pool, 'submit'):
                 job = first.post('/api/jobs', json=ref, headers=headers).json()['job_id']
         with TestClient(create_app(dbpath, self.settings), base_url='http://127.0.0.1') as second:
+            login(second)
             result = second.get('/api/jobs/' + job).json()
             self.assertEqual(result['state'], 'needs_review')
             self.assertEqual(result['results'][0]['status'], 'needs_review')
@@ -493,6 +498,195 @@ class APITests(unittest.TestCase):
         self.plan('이어서 설명해 줘', job_id=job, conversation_id=first['conversation_id'], version=first['version'])
         self.post('/conversations/turn', {'text':'다른 거', 'lab_id':'demo', 'job_id':other,
                   'conversation_id':first['conversation_id'], 'version':first['version'] + 1}, 409)
+
+    def test_support_evidence_history_privacy_and_read_only_analysis(self):
+        old = self.execute(self.plan('1번 Python 설치'))
+        self.finish(old)
+        job = self.execute(self.plan('1~4번 Python 설치'))
+        finished = self.finish(job)
+        device = finished['results'][3]['device_id']
+        with self.service.store.connect(write=True) as db:
+            db.execute('UPDATE results SET status=?,detail=? WHERE job_id=? AND seat=4', ('install_failed', dump(dict(
+                reason='unknown', installer_exit_code=1, version='private-version', pip='private-pip',
+                example='private-example', scope_verified='private-scope', message='private-log', api_key='private-key')), job))
+            self.service.store.event(db, job, device, 'install_failed', 'private-stderr')
+        answer = AIResult(**{**parsed(), 'status':'answer', 'question':'FAQ 초안: 4번 설치기 오류 코드 1. 원인은 추가 확인이 필요합니다.'})
+        answer._ai_call = dict(model='fixture', completed_at='2026-11-29T10:00:00+00:00', usage={'total_tokens':14})
+        self.service.interpreter = Mock(interpret=Mock(return_value=answer))
+        before = self.service.store.job(job)
+        reply = self.plan('문의와 기록으로 FAQ 초안 작성해줘', job_id=job)
+        context = self.service.interpreter.interpret.call_args.args[1]['job']
+        self.assertEqual(context['results'][3]['evidence'], {'installer_exit_code':1})
+        self.assertEqual(context['results'][3]['timeline'][-1]['stage'], 'install_failed')
+        self.assertEqual(context['counts']['install_failed'], 1)
+        self.assertGreaterEqual(context['elapsed_seconds'], 0)
+        self.assertEqual(len(context['recent_jobs']), 1)
+        self.assertEqual(context['recent_jobs'][0]['created'], self.service.store.job(old)['created'])
+        self.assertNotIn('private-', json.dumps(context))
+        self.assertNotIn('device_uuid', json.dumps(context))
+        self.assertEqual(before, self.service.store.job(job))
+        self.assertEqual(len(self.service.store.history()), 2)
+        self.assertNotIn('plan_id', reply)
+        saved = self.client.get('/api/conversations/' + reply['conversation_id']).json()
+        self.assertEqual(saved['ai_call'], answer._ai_call)
+        self.assertEqual(saved['evidence_at'], context['observed_at'])
+
+    def test_recent_support_cases_are_bounded_and_lab_scoped(self):
+        ids = []
+        for _ in range(5):
+            job = self.execute(self.plan('1번 Python 설치'))
+            self.finish(job)
+            ids.append(job)
+        other = self.post('/labs', {'name':'다른 실습실'})['id']
+        with self.service.store.connect(write=True) as db:
+            row = db.execute('SELECT plans.id,snapshot FROM plans JOIN jobs ON jobs.plan_id=plans.id WHERE jobs.id=?', (ids[-2],)).fetchone()
+            snapshot = json.loads(row['snapshot'])
+            snapshot['lab_id'] = other
+            db.execute('UPDATE plans SET snapshot=? WHERE id=?', (dump(snapshot), row['id']))
+            context = self.service.job_context(db, ids[-1], 'demo')
+        self.assertEqual(len(context['recent_jobs']), 3)
+        excluded = self.service.store.job(ids[-2])['created']
+        self.assertNotIn(excluded, [j['created'] for j in context['recent_jobs']])
+        self.assertTrue(all('recent_jobs' not in j for j in context['recent_jobs']))
+
+    def test_large_lab_support_keeps_failure_and_recovery_evidence_below_request_limit(self):
+        provider_settings = Settings(ai='haigpt', env_path=Path(self.tmp.name)/'.env')
+        provider_settings.secrets = lambda: {'HAIGPT_API_KEY':'fixture-large-lab-key','HAIGPT_MODEL':'gpt-6-luna'}
+        for count in (60, 100, 200):
+            with self.subTest(seats=count):
+                lab = self.post('/labs', {'name':f'{count}석 시험'})['id']
+                self.post(f'/labs/{lab}/devices', {'devices':[
+                    Device(seat=seat, device_uuid=str(uuid.uuid4()), host=f'10.{count}.0.{seat}').model_dump()
+                    for seat in range(1,count+1)]})
+                with self.service.store.connect(write=True) as db:
+                    snapshot = self.service.snapshot(db, lab, list(range(1,count+1)))
+                    jobs = []
+                    for attempt in range(5):
+                        identifier = f'large-{count}-{attempt}'
+                        jobs.append(identifier)
+                        created = datetime(2026,11,29,10,attempt,tzinfo=timezone.utc)
+                        db.execute('INSERT INTO plans VALUES(?,?,?,?,?,?)', (identifier,'fixture',1,dump(snapshot),'consumed',created.isoformat()))
+                        db.execute('INSERT INTO jobs VALUES(?,?,?,?,?)', (identifier,identifier,'ssh','finished',created.isoformat()))
+                        for device in snapshot['devices']:
+                            status = 'needs_review' if attempt == 3 and device['seat'] == 4 else (
+                                'verified_after_review' if attempt == 4 and device['seat'] == 4 else 'installed')
+                            detail = {'version':'3.14.7','pip':'26.2.1','example':'42','student_verified':False}
+                            db.execute('INSERT INTO results VALUES(?,?,?,?,?)', (identifier,device['id'],device['seat'],status,dump(detail)))
+                            for step, stage in enumerate(('queued','connection','preflight','install','verification',status)):
+                                at = (created + timedelta(seconds=step+device['seat']/1000)).isoformat()
+                                db.execute('INSERT INTO events(job_id,device_id,stage,message,created) VALUES(?,?,?,?,?)',
+                                           (identifier,device['id'],stage,'private fixture log',at))
+                before = self.service.store.job(jobs[3])
+                captured = []
+                def handle(request):
+                    captured.append(request)
+                    context = json.loads(json.loads(request.content)['messages'][0]['content'].split('서버 문맥: ')[-1])['job']
+                    self.assertLess(len(request.content), 100_000)
+                    self.assertEqual(context['results'][0]['seat'], 4)
+                    self.assertEqual(context['results'][0]['status'], 'needs_review')
+                    self.assertEqual(context['results'][0]['timeline'][-1]['stage'], 'needs_review')
+                    self.assertEqual(sum(len(g['seats']) for g in context['results_groups']), count-1)
+                    recovered = next(g for g in context['later_results_groups'] if 4 in g['seats'])
+                    self.assertEqual(recovered['status'], 'verified_after_review')
+                    self.assertTrue(recovered['same_profile'] and recovered['same_connection'])
+                    self.assertEqual(recovered['evidence']['pip'], '26.2.1')
+                    self.assertEqual(len(context['recent_jobs']), 3)
+                    self.assertTrue(all(sum(len(g['seats']) for g in old['results_groups']) == count for old in context['recent_jobs']))
+                    self.assertNotIn('private fixture log', request.content.decode())
+                    answer = {**parsed(), 'status':'answer','question':'4번 후속 기록에서 검증됐습니다.'}
+                    return httpx.Response(200, json={'choices':[{'finish_reason':'stop','message':{'content':json.dumps(answer)}}]})
+                self.service.interpreter = Interpreter(provider_settings, httpx.MockTransport(handle))
+                reply = self.post('/conversations/turn', {'text':'이후 해결 기록까지 보고 FAQ 초안을 작성해줘', 'lab_id':lab,'job_id':jobs[3]})
+                self.assertEqual(reply['status'], 'answer')
+                self.assertEqual(len(captured), 1)
+                self.assertEqual(self.service.store.job(jobs[3]), before)
+                self.assertNotIn('plan_id', reply)
+
+    def test_old_failure_support_includes_later_device_recovery_without_execution(self):
+        self.service.executor = MockExecutor({4:'connection_failed'})
+        old = self.execute(self.plan())
+        self.finish(old)
+        self.service.executor = MockExecutor()
+        recovered = self.execute(self.plan('4번 Python 설치'))
+        recovery = self.finish(recovered)
+        # Later work on other seats must not push this PC's recovery outside a global history limit.
+        for _ in range(4):
+            self.finish(self.execute(self.plan('1번 Python 설치')))
+        with self.service.store.connect(write=True) as db:
+            db.execute("UPDATE results SET status='verified_after_review',detail=? WHERE job_id=?", (dump({
+                'version':'3.14.7','example':'42','pip':'26.2.1','message':'private-recovery-log','key':'private-secret'}), recovered))
+            self.service.store.event(db, recovered, recovery['results'][0]['device_id'], 'verified_after_review', 'private-event')
+        before = self.client.get('/api/jobs').json()
+        self.service.interpreter = Mock(interpret=Mock(return_value={**parsed(), 'status':'answer','question':'이후 검증 기록이 있습니다.'}))
+        reply = self.plan('실패했던 4번은 지금 어떻게 해야 해?', job_id=old)
+        context = self.service.interpreter.interpret.call_args.args[1]['job']
+        self.assertEqual(context['results'][3]['status'], 'connection_failed')
+        later = next(r for r in context['later_results'] if r['seat'] == 4)
+        self.assertEqual(later['status'], 'verified_after_review')
+        self.assertEqual(later['job_created'], recovery['created'])
+        self.assertEqual(later['evidence'], {'version':'3.14.7','example':'42','pip':'26.2.1'})
+        self.assertTrue(later['same_profile'] and later['same_connection'])
+        self.assertTrue(context['results'][3]['registered_target_matches'])
+        self.assertIsNotNone(later['recorded_at'])
+        self.assertEqual(len(context['later_results']), 2)
+        encoded = json.dumps(context)
+        for secret in ('private-', 'device_uuid', 'device_id', self.catalog['devices'][3]['host'], self.catalog['devices'][3]['device_uuid']):
+            self.assertNotIn(secret, encoded)
+        self.assertEqual(self.client.get('/api/jobs').json(), before)
+        self.assertNotIn('plan_id', reply)
+
+    def test_later_support_uses_latest_attempt_even_when_failed_running_or_uncertain(self):
+        jobs = []
+        for _ in range(3):
+            job = self.execute(self.plan('4번 Python 설치'))
+            self.finish(job)
+            jobs.append(job)
+        self.service.interpreter = Mock(interpret=Mock(return_value={**parsed(), 'status':'answer','question':'마지막 기록을 확인했습니다.'}))
+        previous = {}
+        for status in ('authentication_failed', 'running', 'needs_review'):
+            with self.subTest(status=status):
+                with self.service.store.connect(write=True) as db:
+                    db.execute('UPDATE results SET status=? WHERE job_id=?', (status, jobs[-1]))
+                reply = self.plan('그럼 지금은?', job_id=jobs[0], **previous)
+                context = self.service.interpreter.interpret.call_args.args[1]['job']
+                self.assertEqual(len(context['later_results']), 1)
+                self.assertEqual(context['later_results'][0]['status'], status)
+                self.assertEqual(context['later_results'][0]['job_created'], self.service.store.job(jobs[-1])['created'])
+                self.assertNotIn('plan_id', reply)
+                previous = {'conversation_id':reply['conversation_id'], 'version':reply['version']}
+        self.assertEqual(len(self.service.store.history()), 3)
+
+    def test_later_support_matches_snapshot_identity_and_separates_configuration_changes(self):
+        old = self.execute(self.plan('1번 Python 설치'))
+        self.finish(old)
+        newer = self.execute(self.plan('1번 Python 설치'))
+        later = self.finish(newer)
+        with self.service.store.connect() as db:
+            row = db.execute('SELECT plans.id,snapshot FROM plans JOIN jobs ON jobs.plan_id=plans.id WHERE jobs.id=?', (newer,)).fetchone()
+        original_snapshot = row['snapshot']
+        for change in ('uuid', 'lab', 'program', 'mode', 'version', 'scope', 'connection', 'registration', 'reregistered'):
+            with self.subTest(change=change), self.service.store.connect(write=True) as db:
+                snapshot = json.loads(original_snapshot)
+                if change == 'uuid': snapshot['devices'][0]['device_uuid'] = str(uuid.uuid4())
+                if change == 'lab': snapshot['lab_id'] = 'another-lab'
+                if change == 'program': snapshot['profile']['id'] = 'another-program'
+                if change == 'version': snapshot['profile']['version'] = '3.14.8'
+                if change == 'scope': snapshot['profile']['scope'] = 'machine'
+                if change == 'connection': snapshot['devices'][0]['credential_id'] = 'another-account'
+                if change == 'registration': db.execute('UPDATE devices SET device_uuid=? WHERE id=?', (str(uuid.uuid4()), later['results'][0]['device_id']))
+                if change == 'reregistered': snapshot['devices'][0]['id'] = 'new-registration-id'
+                db.execute('UPDATE results SET device_id=? WHERE job_id=?', (snapshot['devices'][0]['id'], newer))
+                db.execute('UPDATE plans SET snapshot=? WHERE id=?', (dump(snapshot), row['id']))
+                db.execute('UPDATE jobs SET mode=? WHERE id=?', ('ssh' if change == 'mode' else 'mock', newer))
+                context = self.service.job_context(db, old, 'demo')
+                if change in ('uuid','lab','program','mode'):
+                    self.assertEqual(context['later_results'], [])
+                else:
+                    result = context['later_results'][0]
+                    self.assertEqual(result['same_profile'], change not in ('version','scope'))
+                    self.assertEqual(result['same_connection'], change != 'connection')
+                    self.assertEqual(context['results'][0]['registered_target_matches'], change != 'registration')
+                db.execute('UPDATE devices SET device_uuid=? WHERE id=?', (later['plan']['devices'][0]['device_uuid'], later['results'][0]['device_id']))
 
     def test_ai_cannot_plan_reinstall_for_locked_job_seats(self):
         self.service.executor = MockExecutor({2:'needs_review'})
@@ -703,8 +897,13 @@ class APITests(unittest.TestCase):
 
 
 class ProviderTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.env_path = Path(folder.name)/'.env'
+
     def test_haigpt_contract_with_mock_transport(self):
-        settings = Settings(ai='haigpt')
+        settings = Settings(ai='haigpt', env_path=self.env_path)
         settings.secrets = lambda: {'HAIGPT_API_KEY': 'test-only-key', 'HAIGPT_MODEL': 'gpt-6-luna'}
         def handler(request):
             self.assertEqual(str(request.url), 'https://factchat-cloud.mindlogic.ai/v1/gateway/chat/completions/')
@@ -716,7 +915,7 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(result.seats, [1,2,3,4])
 
     def test_failure_redirect_and_malformed_responses(self):
-        settings = Settings(ai='haigpt')
+        settings = Settings(ai='haigpt', env_path=self.env_path)
         settings.secrets = lambda: {'HAIGPT_API_KEY': 'test-secret', 'HAIGPT_MODEL': 'gpt-6-luna'}
         for code in (302, 401, 403, 429, 500):
             provider = Interpreter(settings, httpx.MockTransport(lambda req: httpx.Response(code, text='test-secret')))
@@ -727,7 +926,7 @@ class ProviderTests(unittest.TestCase):
             strict_json('{"seats":[],"seats":[1]}')
 
     def test_provider_never_returns_echoed_secret(self):
-        settings = Settings(ai='haigpt')
+        settings = Settings(ai='haigpt', env_path=self.env_path)
         settings.secrets = lambda: {'HAIGPT_API_KEY':'sensitive-test-key', 'HAIGPT_MODEL':'gpt-6-luna'}
         value = parsed(); value['question'] = 'sensitive-test-key'
         response = {'choices':[{'finish_reason':'stop','message':{'content':json.dumps(value)}}]}

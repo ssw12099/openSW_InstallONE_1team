@@ -1,19 +1,19 @@
 {
-  "handoff_date_kst": "2026-11-29",
+  "handoff_date_kst": "2026-11-30",
   "branch": "integration/fr01",
-  "source_sha256": "762cf7e3340912b50eb0758ae4f10bb30c74f41ff1a9cee29db8fd389044002f",
-  "offline_tests_passed": 102,
-  "frontend_unit_tests_passed": 17,
+  "source_sha256": "8e23340b4ccab071ecf0c344a5cbd8794180fbab98862ff55614f5ee5eb9f5df",
+  "offline_tests_passed": 132,
+  "frontend_unit_tests_passed": 19,
   "lint_passed": true,
   "production_build_passed": true,
-  "clean_install_passed": true,
+  "clean_install_passed": null,
   "pip_check_passed": true,
   "ui_smoke_passed": true,
-  "ui_validation_source_sha256": "762cf7e3340912b50eb0758ae4f10bb30c74f41ff1a9cee29db8fd389044002f",
+  "ui_validation_source_sha256": "8e23340b4ccab071ecf0c344a5cbd8794180fbab98862ff55614f5ee5eb9f5df",
   "ui_fresh_runtime_directory_verified": true,
   "temporary_servers_stopped": true,
   "owned_browser_processes_stopped": true,
-  "auth_mode": "localhost direct access; login not implemented; same-PC accounts/processes can access",
+  "auth_mode": "Single operator password and server-enforced session; localhost only; no multiuser RBAC",
   "auth_compatibility_change_approved": true,
   "previous_fixed_findings": [
     "AUD-01",
@@ -64,20 +64,19 @@
     "scope": "Current desktop top-level HWNDs and owned project processes only"
   },
   "not_verified": [
-    "Actual SSH, WinGet/Python install/reuse, preparation, scope and reboot behavior on approved isolated Windows VMs (VMs now identified but not yet exercised)",
-    "Student-account execution and installer/dependency reboot policy",
-    "Alt+Tab cause (user reports symptom resolved by reboot)",
-    "Stable live AI interpretation: first sample failed once despite full-suite success",
-    "Actual GitHub Actions hosted run and setup-python installation workflow",
-    "Real-AI browser end-to-end (browser mock and live backend tested separately)",
-    "Abrupt power loss, long-duration load and production backup restore",
-    "Dedicated formatter/static type checker (not configured)"
+    "New prepare_pc.ps1 end-to-end on an isolated Windows VM, including effective SSH key-only policy, firewall/GPO, WinGet setup and reconnect",
+    "Fresh install/reuse/reconciliation against actual PCs after these security changes (earlier VM evidence belongs to earlier source)",
+    "Paid HaiGPT call and response behavior after the new privacy and durable-budget boundaries (HTTP fixtures only this turn)",
+    "Python 3.11 matrix, clean dependency reinstall and actual GitHub-hosted Actions run for this source",
+    "Student-account execution excluded by user; no student-use guarantee",
+    "Long-duration/load behavior, sudden power loss and full production backup restore",
+    "Protection against malware running as the same Windows operator or an OS administrator; outside this local trust boundary",
+    "Detection of every unlabeled or obfuscated secret in arbitrary chat; pattern checks are deliberately not claimed complete"
   ],
-  "push_verdict": "CONDITIONAL GO",
-  "deployment_verdict": "NO-GO",
+  "push_verdict": "NOT REQUESTED THIS TURN",
+  "deployment_verdict": "CONDITIONAL GO",
   "verdict_reasons": {
-    "push": "User explicitly authorized development-branch publication after security checks; no main merge or release approval",
-    "deployment": "Actual VM installation and student-account acceptance remain unverified; live AI variability unresolved"
+    "deployment": "Local security checks passed. Before actual lab deployment: operator initializes password and new PC setup/SSH policy is re-tested on an isolated VM. No production rollout performed."
   },
   "git": {
     "initial_untracked": 52,
@@ -310,5 +309,443 @@
       320
     ],
     "delivery_scope": "User authorized commit and push of lab management before real VM tests; identify delivered commit with Git"
+  },
+  "ai_support_validation": {
+    "date_kst": "2026-11-29",
+    "source_sha256": "271f8fa75df2865b99ba1eb54e8da5fa6a0d88b391c4f53974d48495846250a0",
+    "historical_fields_note": "Other validation sections and file hashes describe earlier reviewed snapshots; this section covers the current uncommitted AI support change.",
+    "python_passed": 106,
+    "frontend_passed": 17,
+    "lint_passed": true,
+    "build_passed": true,
+    "ui_smoke_passed": true,
+    "ui_evidence": "runtime/ui-run-t7r60a2y",
+    "live_ai_scenarios": [
+      "recovered real job evidence",
+      "distinct authentication/install/unknown failures",
+      "no false recovery from user claim",
+      "FAQ draft"
+    ],
+    "live_ai_evidence": "runtime/support-live-evidence.json",
+    "live_http_followup_and_persistence_passed": true,
+    "live_http_evidence": "runtime/support-http-evidence.json",
+    "test_calls_did_not_create_installation_jobs": true,
+    "limits": [
+      "LLM replies remain probabilistic; these cases are not an accuracy benchmark",
+      "No staged deployment/update implementation",
+      "No baseline PC inventory comparison or generated remote repair commands",
+      "Student account tests excluded by user",
+      "Hosted CI not run for this uncommitted change"
+    ]
+  },
+  "onboarding_consent_validation": {
+    "date_kst": "2026-11-29",
+    "source_sha256": "30ad7479d57a6432cf36dcea7116dbe9b81956a66d99243e02cdfb2e6fbbe967",
+    "python_passed": 107,
+    "consent_cases": [
+      "YES",
+      "yes",
+      " Yes ",
+      "blank and invalid then yes",
+      "NO",
+      "no",
+      " No ",
+      "invalid then no"
+    ],
+    "actual_windows_settings_modified": false,
+    "vm_ui_tested": false,
+    "servers_left_stopped": true
+  },
+  "history_readability_validation": {
+    "date_kst": "2026-11-29",
+    "source_sha256": "cfb850541406653d181a1add8007384491dde8e850320b565559687e163c3aac",
+    "frontend_passed": 18,
+    "lint_passed": true,
+    "build_passed": true,
+    "ui_smoke_passed": true,
+    "ui_evidence": "runtime/ui-run-8f094wx4",
+    "mock_history_fixture": {
+      "jobs": 24,
+      "conversations": 50,
+      "page_size": 8
+    },
+    "viewport_widths": [
+      1440,
+      1024,
+      768,
+      390,
+      320
+    ],
+    "verified": [
+      "job/chat switching",
+      "search and empty results",
+      "status filtering and partial failure labels",
+      "pagination including last page",
+      "job results before collapsed conversations",
+      "conversation resume without reinstall",
+      "no runtime errors",
+      "owned server/browser cleanup"
+    ],
+    "limits": [
+      "Search covers retrieved recent history, not the entire database or message bodies",
+      "Real VM installation not rerun for this presentation change",
+      "Hosted CI not run for uncommitted changes"
+    ],
+    "servers_left_stopped": true
+  },
+  "later_recovery_support_validation": {
+    "date_kst": "2026-11-29",
+    "source_sha256": "abb83740ac8f1e6542604e0b2504e0d78f2e2ae69879e6cab239600987cdb420",
+    "historical_fields_note": "Other validation sections and file hashes describe earlier snapshots. This section covers later recovery context and the final prompt.",
+    "python_passed": 110,
+    "frontend_passed": 18,
+    "lint_passed": true,
+    "build_passed": true,
+    "ui_smoke_passed": true,
+    "ui_evidence": "runtime/ui-run-ywq6hgfe",
+    "ui_test_server_and_browser_cleanup_verified": true,
+    "local_record_evidence": "runtime/later-support-local-evidence.json",
+    "verified": [
+      "Old failed job remains unchanged while later same-device results reach counseling",
+      "Latest attempt per snapshot UUID, lab, profile and execution mode; later failures and pending work retained",
+      "Changed device, profile version, scope and connection alias distinguished",
+      "No raw device UUID, host, credential or log forwarded in automatic job evidence",
+      "Stored record timestamps distinguished from live PC checks",
+      "Live replies avoid unnecessary retry after recorded recovery",
+      "Live replies distinguish newer failure and mismatched version"
+    ],
+    "live_ai_model": "gpt-6-luna",
+    "live_ai_cases": [
+      "actual_old_failure_analysis",
+      "correct_previous_retry_advice",
+      "fixture_newer_failure",
+      "fixture_changed_version"
+    ],
+    "live_ai_calls": 8,
+    "live_ai_total_tokens": 53476,
+    "live_ai_evidence": "runtime/later-support-live-evidence.json",
+    "initial_reply_review": "First replies reflected recovery but weakly distinguished current state and suggested optional student testing. Prompt clarified and all four scenarios were rerun.",
+    "external_transfer_explicitly_approved_by_user": true,
+    "test_calls_did_not_create_installation_jobs": true,
+    "server": {
+      "url": "http://127.0.0.1:8765",
+      "ai": "haigpt",
+      "executor": "ssh",
+      "source_hash_matches": true,
+      "left_running": true
+    },
+    "limits": [
+      "LLM replies are probabilistic; four scenarios are not an accuracy benchmark",
+      "Actual VM installation and student account use not rerun",
+      "Same connection alias does not prove unchanged credential configuration",
+      "Snapshot UUID matching relies on unique registered device identity",
+      "Hosted CI not run for these uncommitted changes"
+    ]
+  },
+  "faq_length_validation": {
+    "date_kst": "2026-11-29",
+    "source_sha256": "ba22b83139dd716389e15d23c789f3e12c6cfecef6e416b67f6e768de9e36703",
+    "root_cause_evidence": {
+      "stored_answer_chars": 1200,
+      "previous_schema_maxLength": 1200,
+      "server_and_frontend_did_not_slice_answer": true
+    },
+    "changes": [
+      "Increase answer safety ceiling to 6000 characters",
+      "Ask for complete concise FAQ within 2500 characters",
+      "Reject character ceiling and provider token-limit responses as incomplete"
+    ],
+    "python_passed": 112,
+    "regression_tests": [
+      "Long FAQ passes provider validation, API, persistence and reload without truncation",
+      "Character ceiling, over-limit response and token truncation fail closed"
+    ],
+    "live_model": "gpt-6-luna",
+    "live_ai_calls": 2,
+    "live_ai_total_tokens": 15741,
+    "live_answer_lengths": [
+      851,
+      1866
+    ],
+    "live_evidence": [
+      "runtime/faq-length-live-evidence.json",
+      "runtime/faq-length-long-evidence.json"
+    ],
+    "both_live_answers_completed": true,
+    "installation_job_and_lock_counts_unchanged": true,
+    "previous_conversation_preserved": true,
+    "server_updated_and_left_running": true,
+    "server_source_hash_matches": true,
+    "http_status": 200,
+    "not_repeated": [
+      "Frontend build/browser suite (frontend unchanged)",
+      "Actual VM installation",
+      "Hosted CI"
+    ],
+    "limits": [
+      "Old truncated answers require regeneration; missing text cannot be recovered from saved data",
+      "LLM semantic completeness remains probabilistic; character and token ceilings are explicit guards"
+    ]
+  },
+  "chat_feedback_validation": {
+    "date_kst": "2026-11-29",
+    "source_sha256": "5a4eb07be54925ca51c44a74fb13712a720b2fa6f9c6ca706e7c76348fcd0fe4",
+    "frontend_passed": 18,
+    "lint_passed": true,
+    "build_passed": true,
+    "ui_smoke_passed": true,
+    "ui_evidence": "runtime/ui-run-a0rurxxn",
+    "ui_test_server_and_browser_cleanup_verified": true,
+    "verified": [
+      "Question and pending assistant feedback appear before the response",
+      "Clicked quick question shows a spinner and blocks duplicate clicks",
+      "Pending state survives navigation away and back",
+      "Completion notice and view-answer button",
+      "Long answer starts at the beginning of the reply",
+      "Network failure preserves draft and does not show completion",
+      "Desktop and 390px mobile feedback layouts"
+    ],
+    "test_response_delay_controlled_in_browser": true,
+    "long_answer_fixture_presentation_only": true,
+    "server_updated_and_left_running": true,
+    "server_source_hash_matches": true,
+    "server_url": "http://127.0.0.1:8765",
+    "server_ai": "haigpt",
+    "server_executor": "ssh",
+    "served_bundle": "/assets/index-DqI9RUZq.js",
+    "http_page_and_bundle_status": 200,
+    "not_repeated": [
+      "Backend Python suite (no backend change in this step)",
+      "Actual HaiGPT call",
+      "Actual VM installation",
+      "Hosted CI"
+    ],
+    "limits": [
+      "Feedback is frontend request state, not model token streaming or an ETA"
+    ]
+  },
+  "korean_response_validation": {
+    "date_kst": "2026-11-29",
+    "source_sha256": "01c63d7720d00ddfaefb258fa68bbea643d7888b9124092d10a849fc6955d99f",
+    "root_cause": "Provider generated mixed-language prose despite the previous general Korean instruction; the UI displayed the stored answer unchanged.",
+    "change": "Strengthen Korean prose instructions, preserve original product names/versions/error quotes, and avoid imitating mixed-language prior answers.",
+    "python_passed": 112,
+    "live_ai_calls": 2,
+    "live_ai_total_tokens": 10943,
+    "live_ai_evidence": "runtime/korean-response-live-evidence.json",
+    "live_cases": [
+      "FAQ after mixed-language history",
+      "Similar-error comparison after mixed-language history"
+    ],
+    "reviewed_live_answers_in_korean": true,
+    "technical_names_and_versions_retained": true,
+    "payload_reduced_after_auto_review_rejection": true,
+    "payload_scope": "Previously approved FAQ text; explicit seat/status/time/profile/version/evidence fields, with all device/lab/job/credential identifiers and raw logs excluded.",
+    "server_updated_and_left_running": true,
+    "server_source_hash_matches": true,
+    "existing_answers_preserved": true,
+    "limits": [
+      "Prompt-only mitigation; probabilistic output is not a language guarantee",
+      "Two live scenarios are not a full accuracy benchmark",
+      "Frontend and VM installation not rerun for this prompt-only change",
+      "Hosted CI not run"
+    ]
+  },
+  "historical_before_operator_security": {
+    "handoff_date_kst": "2026-11-29",
+    "source_sha256": "762cf7e3340912b50eb0758ae4f10bb30c74f41ff1a9cee29db8fd389044002f",
+    "offline_tests_passed": 102,
+    "frontend_unit_tests_passed": 17,
+    "clean_install_passed": true,
+    "auth_mode": "localhost direct access; login not implemented; same-PC accounts/processes can access",
+    "push_verdict": "CONDITIONAL GO",
+    "deployment_verdict": "NO-GO",
+    "verdict_reasons": {
+      "push": "User explicitly authorized development-branch publication after security checks; no main merge or release approval",
+      "deployment": "Actual VM installation and student-account acceptance remain unverified; live AI variability unresolved"
+    },
+    "not_verified": [
+      "Actual SSH, WinGet/Python install/reuse, preparation, scope and reboot behavior on approved isolated Windows VMs (VMs now identified but not yet exercised)",
+      "Student-account execution and installer/dependency reboot policy",
+      "Alt+Tab cause (user reports symptom resolved by reboot)",
+      "Stable live AI interpretation: first sample failed once despite full-suite success",
+      "Actual GitHub Actions hosted run and setup-python installation workflow",
+      "Real-AI browser end-to-end (browser mock and live backend tested separately)",
+      "Abrupt power loss, long-duration load and production backup restore",
+      "Dedicated formatter/static type checker (not configured)"
+    ],
+    "secret_scan": {
+      "candidate_files": 75,
+      "history_blobs": 408,
+      "matches": 0,
+      "scope": "Configured key and selected credential/private-key patterns"
+    }
+  },
+  "operator_security_20261130": {
+    "operating_model": "One management PC, one operator; no network hosting",
+    "source_sha256": "3dd6b428ca6638ea9f6a6284bf422dff37409be1efd72707ac6366a48ecf13d4",
+    "root_causes_and_fixes": [
+      {
+        "cause": "Localhost and a discoverable request token substituted for authentication",
+        "fix": "CLI-created salted PBKDF2 operator password; backend session enforcement, HttpOnly/SameSite cookie, expiry, logout/reset/restart revocation and login throttling"
+      },
+      {
+        "cause": "Broad existing Windows file ACEs remained on code/configuration/data",
+        "fix": "Exact protected DACL replaces inherited and explicit grants; code/dependencies/configuration/runtime and referenced SSH files hardened; links rejected; private directories created with native DACL"
+      },
+      {
+        "cause": "PC preparation trusted an existing SSH stamp and considered only a narrow firewall-rule shape",
+        "fix": "Dedicated key/user policy, effective sshd -t/-T and ActiveStore inspection including Any/ranges/GPO; fail before registration on unsafe policy; preserve foreign rules and require their owner to correct scope"
+      },
+      {
+        "cause": "Chat input and legacy context could persist or transmit recognizable credentials",
+        "fix": "Reject before new-message persistence and again at provider request/output boundaries; unsent drafts remain only in authenticated in-memory UI state"
+      },
+      {
+        "cause": "Per-minute limits did not bound daily AI cost or concurrent generations",
+        "fix": "Atomic SQLite daily reservations survive restarts/timeouts; 100 calls, conservative 2M token reservation ceiling, 2 simultaneous calls, bounded request/output; no paid automatic retries"
+      },
+      {
+        "cause": "Concurrent setup-kit requests could both create the controller key",
+        "fix": "Reuse the enrollment process/file lock for key creation and public-key reads; bounded ssh-keygen subprocess"
+      }
+    ],
+    "verification": {
+      "python_tests": 127,
+      "frontend_tests": 19,
+      "lint": true,
+      "build": true,
+      "pip_check": true,
+      "backend_log": "runtime/security-fixes-tests.log",
+      "ui_evidence": "runtime/ui-run-t3gkuttt/",
+      "native_windows_acl_test": true,
+      "production_startup": {
+        "source_sha256": "3dd6b428ca6638ea9f6a6284bf422dff37409be1efd72707ac6366a48ecf13d4",
+        "production_modes": [
+          "haigpt",
+          "ssh"
+        ],
+        "target_pc_commands": 0,
+        "paid_ai_calls": 0,
+        "temporary_empty_database": true,
+        "startup_login_logout_passed": true,
+        "owned_server_exited": true,
+        "port_closed": true,
+        "existing_db_unchanged": true,
+        "actual_acl": {
+          "checked": 12,
+          "unexpected": 0
+        },
+        "working_tree_secret_scan": {
+          "candidate_files": 83,
+          "configured_key_matches": []
+        }
+      }
+    },
+    "web_security_scope": {
+      "sql_injection": "Bound parameters and server-defined SQL; existing injection and strict-schema regressions retained",
+      "xss_output": "React text rendering and CSP; browser malicious-text regression passed",
+      "csrf_cors": "Origin plus server token and JSON mutation boundary; foreign-origin API requests denied; no broad CORS",
+      "idor_privileges": "All management APIs require the sole operator; multiuser ownership/RBAC is not part of this model",
+      "command_injection_excessive_agency": "Finite registered profiles and fixed scripts; validated inputs, no shell=True or LLM-generated commands; execution still requires explicit plan confirmation",
+      "ssrf_redirect_path_upload": "Fixed HTTPS AI endpoint without redirects/environment proxy; schema-limited PC records; no arbitrary uploaded executable or user path serving",
+      "race_resource": "Existing job/PC and enrollment locks retained; added shared key generation lock and durable AI budget; bounded body/time/rate controls",
+      "not_applicable": "No NoSQL, server-side user templates, JWT, Firebase or Supabase in this application",
+      "llm_injection": "Strict schema and execution boundary limit effects; model explanation correctness and resistance to every injected prompt are not guaranteed"
+    },
+    "existing_vm_database_unchanged": true,
+    "actual_operator_password_configured": false,
+    "current_servers_left_running": false,
+    "committed_or_pushed": false,
+    "new_dependencies": false,
+    "dependency_advisory_note": "No dependency changes; earlier OSV/npm audit evidence remains historical, no new online advisory scan this turn"
+  },
+  "precommit_2_fixes": {
+    "date_kst": "2026-11-30",
+    "verdict": "CONDITIONAL GO for second commit; real classroom deployment still requires updated VM validation",
+    "fixed": [
+      "Reject untrusted existing owners before changing DACL in controller and PC preparation",
+      "Allow ordinary Korean credential questions while retaining secret assignment and known-token blocking",
+      "Group matching successful AI evidence for large labs without changing stored records; distinguish request size from daily usage"
+    ],
+    "regressions": {
+      "windows_owner_file_and_directory": "passed; rejection leaves original owner and DACL unchanged",
+      "normal_questions_provider_and_reload": "passed with mock provider",
+      "large_labs": [
+        60,
+        100,
+        200
+      ],
+      "failure_recovery_and_identity_evidence": "preserved; original database unchanged"
+    },
+    "live_ai": {
+      "synthetic_only": true,
+      "calls": 1,
+      "status": "answer",
+      "request_bytes": 23003,
+      "usage": {
+        "prompt_tokens": 7587,
+        "completion_tokens": 444,
+        "total_tokens": 8031
+      },
+      "review": "Correctly distinguished initial uncertainty from later verification and did not recommend another installation"
+    },
+    "evidence": [
+      "runtime/fix-2-python.log",
+      "runtime/fix-2-ui.log",
+      "runtime/fix-2-live-ai.json",
+      "runtime/server-fix-2b.out.log",
+      "runtime/server-fix-2b.err.log"
+    ],
+    "not_verified": [
+      "Updated preparation script and installation on an actual VM",
+      "Python 3.11 / Node 22 CI matrix",
+      "GitHub-hosted workflow run",
+      "Fresh dependency install repeated after these fixes"
+    ],
+    "new_dependencies": false,
+    "committed_or_pushed": false,
+    "note": "Earlier nested verification sections are historical snapshots.",
+    "verification": {
+      "python_tests": 132,
+      "frontend_tests": 19,
+      "lint": true,
+      "production_build": true,
+      "pip_check": true,
+      "headless_edge_ui_smoke": true,
+      "git_diff_check": true
+    },
+    "actual_startup": {
+      "ai": "haigpt",
+      "executor": "ssh",
+      "listener": "127.0.0.1:8765",
+      "root_http_status": 200,
+      "operator_configured": true,
+      "anonymous_authenticated": false,
+      "anonymous_catalog_http_status": 401,
+      "critical_owner_and_dacl_paths": 11,
+      "jobs_total": 13,
+      "job_states": {
+        "finished": 13
+      },
+      "target_pc_commands": 0,
+      "operator_password_reset": false,
+      "server_left_running": true,
+      "debug_port_9223_closed": true
+    },
+    "local_owner_migration": {
+      "cause": "Existing workspace files were owned by CodexSandboxOffline, so the new owner guard correctly refused startup",
+      "scope": "Only reviewed objects inside development owned by that known tool account; no reparse points or unknown owners present",
+      "objects": 1679,
+      "content_hashes_unchanged": true,
+      "new_owner": "Current management PC operator",
+      "application_trust_allowlist_weakened": false,
+      "note": "Local filesystem metadata repair, not a startup bypass or automatic ownership adoption"
+    },
+    "candidate_secret_check": {
+      "files": 83,
+      "configured_api_key_matches": 0,
+      "env_tracked": false
+    }
   }
 }

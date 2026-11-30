@@ -1,4 +1,10 @@
 let token = '';
+function checkSession(response, path) {
+  if (response.status === 401 && path !== '/auth/login') {
+    token = '';
+    window.dispatchEvent(new Event('installone-auth-required'));
+  }
+}
 export function parseDeviceCsv(text) {
   const lines = text.replace(/^\uFEFF/,'').trim().split(/\r?\n/).filter(line => line.trim());
   if (!lines.length || lines.length > 200) throw new Error('CSV는 1~200행이어야 합니다.');
@@ -20,6 +26,7 @@ export function parseDeviceFiles(texts) {
 }
 export async function downloadKit(body) {
   const response = await fetch('/api/setup/kit', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-InstallONE-Token': token }, body: JSON.stringify(body) });
+  checkSession(response, '/setup/kit');
   if (!response.ok) throw new Error((await response.json()).detail || '다운로드 실패');
   const url = URL.createObjectURL(await response.blob());
   const link = document.createElement('a'); link.href = url; link.download = 'InstallONE-PC-setup.zip'; link.click();
@@ -32,6 +39,7 @@ export async function api(path, body) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await response.json();
+  checkSession(response, path);
   if (!response.ok) throw new Error(data.detail || '요청 처리 실패');
   if (data.token) token = data.token;
   return data;
@@ -46,5 +54,13 @@ const labels = {
   permission_failed: '권한 부족', configuration_error: '연결 준비 필요', unknown: '점검 전', busy: '진행 여부 확인 필요', package_manager_missing: '설치 기능 준비 필요',
 };
 export const label = value => labels[value] || value;
+export function historyOutcome(job) {
+  const success = job.mode === 'mock' ? job.summary.mock_success : job.summary.real_success;
+  const review = job.summary.needs_review;
+  const failed = Math.max(0, job.summary.completed - success - review);
+  const group = job.state === 'running' ? 'running' : review || failed ? 'attention' : 'done';
+  const title = group === 'running' ? '진행 중' : review ? '확인 필요' : failed ? (success ? '일부 실패' : '실패') : '완료';
+  return { group, title, success, review, failed };
+}
 export const scopeName = value => value === 'machine' ? '모든 사용자 (학생 계정 별도 검증)' : '원격 관리 계정 전용';
 export const date = value => value ? new Date(value).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' }) : '점검 전';

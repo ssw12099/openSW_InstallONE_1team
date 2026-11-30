@@ -12,8 +12,16 @@ const outputDir = process.env.INSTALLONE_UI_OUTPUT_DIR || '../runtime';
 await fs.mkdir(outputDir, { recursive: true });
 const accessUrl = 'http://127.0.0.1:8765/';
 const apiHeaders = {};
-const catalogResponse = await fetch(accessUrl + 'api/catalog');
-assert.equal(catalogResponse.status, 200, 'Direct localhost access must work without credentials');
+const password = process.env.INSTALLONE_UI_PASSWORD;
+assert.ok(password, 'Use the isolated smoke runner with a temporary operator');
+assert.equal((await fetch(accessUrl + 'api/catalog')).status, 401, 'Anonymous API access must be denied');
+const authStatus = await (await fetch(accessUrl + 'api/auth/status')).json();
+const authResponse = await fetch(accessUrl + 'api/auth/login', {method:'POST',
+  headers:{'Content-Type':'application/json','X-InstallONE-Token':authStatus.token}, body:JSON.stringify({password})});
+assert.equal(authResponse.status, 200);
+apiHeaders.Cookie = authResponse.headers.get('set-cookie').split(';')[0];
+const catalogResponse = await fetch(accessUrl + 'api/catalog', {headers:apiHeaders});
+assert.equal(catalogResponse.status, 200, 'Authenticated operator access');
 const catalog = await catalogResponse.json();
 assert.equal(catalog.server.ai, liveAI ? 'haigpt' : 'mock', 'Live interpretation requires explicit --live-ai');
 assert.equal(catalog.server.executor, 'mock', 'UI smoke refuses real execution');
@@ -27,6 +35,9 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
   await wait(`location.origin==='http://127.0.0.1:8765' && document.readyState==='complete'`);
   await evaluate(`localStorage.removeItem('installone-conversation');localStorage.setItem('installone-lab','demo');location.reload();`);
   await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1050,deviceScaleFactor:1,mobile:false});
+  await wait(`document.querySelector('#operator-password')`);
+  await shot('ui-operator-login');
+  await fill('#operator-password', password); await click('로그인');
   await wait(`document.querySelector('#request') && document.querySelector('#lab').value==='demo'`);
   assert.equal(await evaluate("location.hash.includes('access')"), false, 'Direct URL needs no access fragment');
   assert.equal(await evaluate("(async()=> (await fetch('/api/catalog')).status)()"), 200, 'Direct access must not require a launch file');
@@ -66,8 +77,12 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
   assert.match(await evaluate(`document.querySelector('.plan-summary').innerText`),/Git/);
   if (!liveAI) {
     await click('질문·수정하기'); await fill('#request','1~4번 깃 설치해 줘');
+    assert.equal(await evaluate("Object.keys(localStorage).some(key=>key.startsWith('installone-draft:'))"), false, 'Unsent sensitive text must not be persisted');
     await evaluate('location.reload()');
-    await wait("document.querySelector('#request')?.value==='1~4번 깃 설치해 줘'");
+    await wait("document.querySelector('.plan-box')");
+    await click('질문·수정하기');
+    assert.equal(await evaluate("document.querySelector('#request').value"), '');
+    await fill('#request','1~4번 깃 설치해 줘');
     await click('보내기'); await wait("document.querySelector('.plan-box')");
   }
   if (liveAI) {
@@ -86,20 +101,23 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
   const savedConversationId = await evaluate("localStorage.getItem('installone-conversation')");
   assert.ok(savedConversationId, 'Starting installation must retain its conversation');
   assert.ok(await evaluate("document.querySelector('.saved-chat .bubble.user')?.textContent.includes('깃')"));
-  const jobsBeforeResume = (await (await fetch('http://127.0.0.1:8765/api/jobs')).json()).length;
+  const jobsBeforeResume = (await (await fetch('http://127.0.0.1:8765/api/jobs',{headers:apiHeaders})).json()).length;
   await evaluate('location.reload()');
   await wait("document.querySelectorAll('.result-card').length===4 && document.querySelector('.saved-chat .bubble.user')");
   await click('이 작업에 대해 물어보기');
   await wait("document.querySelector('.job-context') && document.querySelector('#request')");
+  assert.ok(await evaluate("document.querySelector('.job-context').textContent.includes('이 작업에 저장된 결과') && document.querySelector('.job-context').textContent.includes('PC를 실시간 점검하거나 설정을 바꾸지는 않습니다')"));
   assert.equal(await evaluate("localStorage.getItem('installone-conversation')"), savedConversationId);
   await fill('#request', '다른 일을 마치고 이어서 확인할 질문');
   await click('PC 연결'); await click('프로그램 설치');
   await wait("document.querySelector('#request')?.value==='다른 일을 마치고 이어서 확인할 질문'");
   await evaluate('location.reload()');
-  await wait("document.querySelector('#request')?.value==='다른 일을 마치고 이어서 확인할 질문' && document.querySelector('.job-context')");
-  assert.equal((await (await fetch('http://127.0.0.1:8765/api/jobs')).json()).length, jobsBeforeResume, 'Returning must not reinstall');
+  await wait("document.querySelector('#request')?.value==='' && document.querySelector('.job-context')");
+  assert.equal(await evaluate("Object.keys(localStorage).some(key=>key.startsWith('installone-draft:'))"), false, 'Drafts survive navigation only in memory, not reload or logout');
+  assert.equal((await (await fetch('http://127.0.0.1:8765/api/jobs',{headers:apiHeaders})).json()).length, jobsBeforeResume, 'Returning must not reinstall');
   await shot('ui-chat-resumed');
   await click('작업 내역'); await wait("document.querySelector('.saved-chat')");
+  await evaluate("document.querySelectorAll('.history-switch button')[1].click()");
   await wait(`Array.from(document.querySelectorAll('.job-list button strong')).some(el=>el.textContent===${JSON.stringify(discarded.messages[0].content)})`);
   await evaluate(`Array.from(document.querySelectorAll('.job-list button')).find(b=>b.querySelector('strong')?.textContent===${JSON.stringify(discarded.messages[0].content)}).click()`);
   await wait("!document.querySelector('.result-card') && document.querySelector('.conversation .bubble.user')");
@@ -107,8 +125,61 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
   await wait(`localStorage.getItem('installone-conversation')===${JSON.stringify(discarded.conversation_id)} && document.querySelector('#request')`);
   assert.equal(await evaluate("Boolean(document.querySelector('.plan-box'))"), false, 'Resuming a discarded plan must not revive it');
   await click('작업 내역');
+  await evaluate("document.querySelectorAll('.history-switch button')[0].click()");
   await evaluate("document.querySelector('.job-list button').click()");
   await wait("document.querySelectorAll('.result-card').length===4");
+  if (!liveAI) {
+    await evaluate(`(()=>{window.feedbackFetch=window.fetch;window.feedbackRequests=0;
+      window.fetch=async(...args)=>{if(new URL(args[0],location.origin).pathname==='/api/conversations/turn'&&args[1]?.method==='POST'){
+        window.feedbackRequests++;await new Promise(resolve=>window.releaseFeedback=resolve);
+        const response=await window.feedbackFetch(...args);
+        if(window.feedbackLong){const data=await response.json();data.question='FAQ 초안\\n\\n'+'확인된 근거: 저장된 기록을 바탕으로 확인하며 현재 상태를 단정하지 않습니다.\\n'.repeat(45)+'해결 확인 기준: 필요한 확인을 마쳤습니다.';data.messages.at(-1).content=data.question;
+          return new Response(JSON.stringify(data),{headers:{'Content-Type':'application/json'}});}
+        return response;
+      }return window.feedbackFetch(...args);};})()`);
+    await click('AI로 결과 분석');
+    await wait("document.querySelector('.turn-feedback.pending') && document.querySelector('.pending-answer')");
+    assert.ok(await evaluate("[...document.querySelectorAll('.conversation .bubble.user p')].at(-1).textContent.includes('이 작업의 결과와 실패 원인을 분석해 줘')"));
+    assert.equal(await evaluate("document.querySelector('#request').disabled"),true);
+    await click('PC 연결'); await click('프로그램 설치');
+    await wait("document.querySelector('.turn-feedback.pending') && document.querySelector('.pending-answer')");
+    await evaluate("window.releaseFeedback()");
+    await wait("document.querySelector('#request') && document.querySelector('[aria-label=\"작업 상담 질문\"]') && ![...document.querySelectorAll('button')].some(b=>b.textContent.includes('처리 중'))");
+    await wait("document.querySelector('.conversation')?.textContent.includes('모의 AI에서는 실제 원인 분석')");
+    assert.ok(await evaluate("document.querySelector('.turn-feedback.complete')?.textContent.includes('답변이 도착했어요')"));
+    await evaluate("window.feedbackLong=true");
+    await click('FAQ 초안 만들기');
+    await wait("document.querySelector('.active-request .spinner') && document.querySelector('.pending-answer')");
+    assert.ok(await evaluate("document.querySelector('.active-request').textContent.includes('FAQ 초안 만들기') && document.querySelector('.active-request').disabled"));
+    assert.equal(await evaluate("[...document.querySelectorAll('.bubble.user p')].filter(p=>p.textContent.includes('다른 조교가 참고할 FAQ 초안')).length"),1);
+    await evaluate("document.querySelector('.active-request').click()");
+    assert.equal(await evaluate('window.feedbackRequests'),2,'Double click must not send another request');
+    await evaluate("document.querySelector('.turn-feedback').scrollIntoView({block:'center'})");
+    await shot('ui-chat-pending');
+    await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+    assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true,'Pending feedback mobile overflow');
+    await shot('ui-chat-pending-mobile');
+    await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1050,deviceScaleFactor:1,mobile:false});
+    await evaluate("window.releaseFeedback()");
+    await wait("document.querySelector('.conversation')?.textContent.includes('다른 조교가 참고할 FAQ 초안') && ![...document.querySelectorAll('button')].some(b=>b.textContent.includes('처리 중'))");
+    assert.equal(await evaluate("document.querySelector('.pending-answer')===null && !!document.querySelector('.turn-feedback.complete')"),true);
+    assert.equal(await evaluate("(()=>{const box=document.querySelector('.conversation'),reply=box.lastElementChild;return Math.abs(reply.getBoundingClientRect().top-box.getBoundingClientRect().top)<3;})()"),true,'Long answer must open at its start');
+    await click('답변 보기');
+    await shot('ui-chat-complete');
+    await evaluate("window.fetch=async(...args)=>{if(new URL(args[0],location.origin).pathname==='/api/conversations/turn')throw new Error('검사용 연결 오류');return window.feedbackFetch(...args);}");
+    await fill('#request','응답을 못 받아도 남아 있어야 하는 질문'); await click('보내기');
+    await wait("document.querySelector('.turn-feedback.error') && !document.querySelector('.pending-answer')");
+    assert.equal(await evaluate("document.querySelector('#request').value"),'응답을 못 받아도 남아 있어야 하는 질문');
+    assert.equal(await evaluate("document.querySelector('.turn-feedback.complete')===null"),true);
+    await evaluate("window.fetch=window.feedbackFetch;document.querySelector('[aria-label=\"오류 닫기\"]').click()");
+    await fill('#request','');
+    assert.equal((await (await fetch('http://127.0.0.1:8765/api/jobs',{headers:apiHeaders})).json()).length, jobsBeforeResume, 'Support questions must not execute installations');
+    await evaluate('location.reload()');
+    await wait("document.querySelector('.conversation')?.textContent.includes('다른 조교가 참고할 FAQ 초안')");
+    await shot('ui-light-support');
+    await click('작업 내역');
+    await wait("document.querySelectorAll('.result-card').length===4");
+  }
   if (catalog.server.executor === 'mock') {
     await click('이 작업에 대해 물어보기'); await wait(`document.querySelector('.job-context')`);
     await fill('#request','이제 학생들이 바로 쓸 수 있어? 새로 설치하라는 뜻은 아니야'); await click('보내기');
@@ -132,6 +203,7 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
   assert.equal(await evaluate("[...document.querySelectorAll('.seat-row')].every(row=>{const boxes=[...row.children].map(e=>e.getBoundingClientRect());return boxes.every((box,i)=>i===0||box.left>=boxes[i-1].right-.5);})"),true,'Seat labels must not overlap');
   await shot('ui-light-mobile');
   const regression = {};
+  if (!liveAI) regression.chat_feedback = { immediate_question:true, action_spinner:true, navigation_retains_pending:true, duplicate_click_blocked:true, completion_notice:true, long_answer_start:true, failed_request_preserves_draft:true, mobile_width:390 };
   const ax = await send('Accessibility.getFullAXTree');
   regression.unnamed_controls = ax.nodes.filter(n=>!n.ignored&&['button','textbox','combobox'].includes(n.role?.value)&&!n.name?.value).map(n=>n.role.value);
   regression.colors = await evaluate("(()=>{function bg(el){for(let e=el;e;e=e.parentElement){const c=getComputedStyle(e).backgroundColor;if(!c.endsWith(', 0)')&&c!=='transparent')return c;}return 'rgb(255,255,255)';}return [['heading','.page-heading h1+p',null],['placeholder','#request','::placeholder']].map(([name,selector,pseudo])=>{const el=document.querySelector(selector),s=getComputedStyle(el,pseudo);return {name,color:s.color,background:bg(el),fontSize:s.fontSize};});})()");
@@ -161,7 +233,7 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
     await wait("document.querySelector('#lab').textContent.includes('<img')");
     assert.equal(await evaluate("window.auditXss===undefined && !document.querySelector('#lab img')"),true);
     regression.xss_escaped = true;
-    await evaluate(`(async()=>{window.auditHistoryFetch=window.fetch;window.auditHistoryBase=(await (await window.fetch('/api/jobs')).json())[0];
+    await evaluate(`(async()=>{window.auditHistoryFetch=window.fetch;const latest=(await (await window.fetch('/api/jobs')).json())[0];window.auditHistoryBase=await (await window.fetch('/api/jobs/'+latest.id)).json();
       window.fetch=async(...args)=>{const u=new URL(args[0],location.origin);if(window.auditHistoryFixture&&u.pathname.startsWith('/api/jobs'))return new Response(JSON.stringify(u.pathname==='/api/jobs'?[window.auditHistoryFixture]:window.auditHistoryFixture),{headers:{'Content-Type':'application/json'}});return window.auditHistoryFetch(...args);};})()`);
     for (const [status, success, verified, message] of [
       ['needs_review',0,false,'설치기가 재부팅 필요를 보고했습니다. 자동 재부팅하지 않습니다.'],
@@ -171,7 +243,7 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
       await evaluate(`(()=>{
         const j=structuredClone(window.auditHistoryBase);
         j.id='ui-safety-${status}';j.mode='ssh';j.state=${JSON.stringify(status==='needs_review'?'needs_review':'finished')};
-        j.summary={total:1,completed:1,real_success:${success},mock_success:0};
+        j.summary={total:1,completed:1,real_success:${success},mock_success:0,needs_review:${status === 'needs_review' ? 1 : 0}};
         j.plan.profile=${JSON.stringify(catalog.profiles.find(p=>p.engine==='winget'))};
         j.results=[{...j.results[0],status:${JSON.stringify(status)},detail:{scope_verified:${verified},message:${JSON.stringify(message)}}}];
         j.events=[];window.auditHistoryFixture=j;
@@ -188,6 +260,83 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
     }
     await evaluate('window.fetch=window.auditHistoryFetch');
     regression.safety_status_rendering = true;
+    // Presentation fixtures exercise a busy history without inserting synthetic jobs into storage.
+    await evaluate(`(()=>{
+      window.auditManyJobs=Array.from({length:24},(_,i)=>{
+        const j=structuredClone(window.auditHistoryBase), kind=i%4;
+        j.id='history-fixture-'+i;j.mode='ssh';j.state=kind===3?'running':kind===2?'needs_review':'finished';
+        j.created=new Date(Date.UTC(2026,10,29,12)-i*60000).toISOString();
+        if(i===1)j.plan.profile.name='아주 긴 이름의 Python 데이터 분석과 인공지능 개발환경 실습 프로그램';
+        j.summary={total:4,completed:kind===3?1:4,real_success:kind===0?4:kind===3?1:3,mock_success:0,needs_review:kind===2?1:0};
+        j.results=Array.from({length:4},(_,seat)=>({...j.results[0],device_id:'fixture-'+seat,seat:seat+1,
+          status:kind===3&&seat>0?'running':seat===3&&kind===1?'install_failed':seat===3&&kind===2?'needs_review':'installed',detail:{message:'화면 검사용 결과'}}));
+        j.events=[];return j;
+      });
+      window.auditManyChats=Array.from({length:50},(_,i)=>({conversation_id:'history-chat-'+i,lab_id:window.auditHistoryBase.plan.lab_id,
+        title:i===0?'1번부터 4번 PC에 Python 설치해줘. 실패한 좌석의 원인을 분석하고 다음에 할 일을 알려줘':'Python 설치 문의 '+(i+1),
+        updated_at:new Date(Date.UTC(2026,10,29,13)-i*60000).toISOString(),message_count:9,job_id:i%2?'':window.auditManyJobs[0].id}));
+      window.fetch=async(...args)=>{
+        const u=new URL(args[0],location.origin);let data;
+        if(u.pathname==='/api/jobs')data=window.auditManyJobs;
+        else if(u.pathname.startsWith('/api/jobs/history-fixture-'))data=window.auditManyJobs.find(j=>j.id===u.pathname.split('/').at(-1));
+        else if(u.pathname==='/api/conversations')data=window.auditManyChats;
+        else if(u.pathname.startsWith('/api/conversations/history-chat-')){
+          const c=window.auditManyChats.find(c=>c.conversation_id===u.pathname.split('/').at(-1));
+          data={...c,status:'answer',messages:[{role:'user',content:c.title},{role:'assistant',content:'확인한 결과와 다음 조치를 설명합니다.'}]};
+        }
+        return data===undefined?window.auditHistoryFetch(...args):new Response(JSON.stringify(data),{headers:{'Content-Type':'application/json'}});
+      };
+    })()`);
+    await evaluate("document.querySelector('button[aria-label=\"새로고침\"]').click()");
+    await wait("document.querySelector('.history-list-count')?.textContent.includes('24개') && document.querySelector('.result-card')?.textContent.includes('화면 검사용')");
+    assert.equal(await evaluate("document.querySelectorAll('.history-records button').length"),8);
+    assert.equal(await evaluate("document.querySelectorAll('.saved-chat[open]').length"),0,'Results precede collapsed chats');
+    assert.ok(await evaluate("!!(document.querySelector('.result-card').compareDocumentPosition(document.querySelector('.saved-chat')) & Node.DOCUMENT_POSITION_FOLLOWING)"));
+    await shot('ui-history-many-jobs');
+    await evaluate("document.querySelector('[aria-label=\"다음 기록 페이지\"]').click()");
+    await wait("document.querySelector('.history-pagination')?.textContent.includes('2 / 3')");
+    await evaluate("document.querySelector('.history-records button').click()");
+    await wait("localStorage.getItem('installone-history')==='history-fixture-8' && document.querySelector('.history-records [aria-current=true]')");
+    await evaluate("(()=>{const s=document.querySelector('[aria-label=\"작업 상태 필터\"]');s.value='attention';s.dispatchEvent(new Event('change',{bubbles:true}));})()");
+    await wait("document.querySelector('.history-list-count')?.textContent.includes('12개')");
+    assert.ok(await evaluate("[...document.querySelectorAll('.history-records button')].every(b=>b.querySelector('.history-outcome.attention'))"));
+    await fill('[aria-label="기록 검색"]','아주 긴 이름');
+    await wait("document.querySelectorAll('.history-records button').length===1");
+    await evaluate("document.querySelector('.history-records button').click()");
+    await wait("document.querySelector('.history-detail h2')?.textContent.includes('아주 긴 이름')");
+    assert.equal(await evaluate("document.querySelector('.history-detail .history-outcome').textContent"),'일부 실패');
+    await fill('[aria-label="기록 검색"]','존재하지 않는 검색어');
+    await wait("document.querySelector('.history-no-results')");
+    assert.equal(await evaluate("document.querySelectorAll('.history-records button').length"),0);
+    await evaluate("document.querySelectorAll('.history-switch button')[1].click()");
+    await wait("document.querySelector('.history-list-count')?.textContent.includes('50개') && document.querySelector('.history-detail h2')?.textContent.includes('1번부터')");
+    assert.equal(await evaluate("document.querySelectorAll('.history-records button').length"),8);
+    assert.equal(await evaluate("document.querySelector('[aria-label=\"작업 상태 필터\"]')"),null);
+    await shot('ui-history-many-chats');
+    for(let page=2;page<=7;page++){
+      await evaluate("document.querySelector('[aria-label=\"다음 기록 페이지\"]').click()");
+      await wait(`document.querySelector('.history-pagination')?.textContent.includes('${page} / 7')`);
+    }
+    assert.equal(await evaluate("document.querySelectorAll('.history-records button').length"),2);
+    assert.ok(await evaluate("document.querySelector('[aria-label=\"다음 기록 페이지\"]').disabled"));
+    await fill('[aria-label="기록 검색"]','문의 42');
+    await wait("document.querySelectorAll('.history-records button').length===1");
+    await evaluate("document.querySelector('.history-records button').click()");
+    await wait("document.querySelector('.history-detail h2')?.textContent==='Python 설치 문의 42'");
+    await fill('[aria-label="기록 검색"]','');
+    for (const width of [1440, 1024, 768, 390, 320]) {
+      await send('Emulation.setDeviceMetricsOverride',{width,height:1050,deviceScaleFactor:1,mobile:width<768});
+      await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+      assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth'), 'History overflow at '+width);
+      assert.ok(await evaluate("(()=>{const a=document.querySelector('.history-sidebar').getBoundingClientRect(),b=document.querySelector('.history-detail').getBoundingClientRect();return a.right<=b.left||a.bottom<=b.top})()"),'History panels must not overlap');
+      await shot('ui-history-width-'+width);
+    }
+    const historyAX=await send('Accessibility.getFullAXTree');
+    assert.deepEqual(historyAX.nodes.filter(n=>!n.ignored&&['button','textbox','searchbox','combobox'].includes(n.role?.value)&&!n.name?.value),[]);
+    await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1050,deviceScaleFactor:1,mobile:false});
+    await evaluate("window.fetch=window.auditHistoryFetch;document.querySelectorAll('.history-switch button')[0].click();document.querySelector('button[aria-label=\"새로고침\"]').click()");
+    await wait("document.querySelectorAll('.history-records button').length<8 && !document.querySelector('.history-pagination')");
+    regression.busy_history = { jobs:24, chats:50, page_size:8, filters:true, search:true, partial_failure:true, collapsed_chats:true, widths:[1440,1024,768,390,320] };
     assert.equal(await evaluate("document.querySelectorAll('nav button').length"),4,'Management stays inside the workspace');
     await click('PC 연결'); await wait("document.querySelector('input[placeholder=\"예: 공학관 1224호\"]')");
     await fill('input[placeholder="예: 공학관 1224호"]', '공학관 1224호 UI 검사');
@@ -220,7 +369,7 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
     await wait("document.querySelector('#manual-connection') && document.querySelector('#lab').value === " + JSON.stringify(createdLab));
     await click('실습실 관리'); await wait("document.querySelectorAll('article.panel').length > 0");
     await evaluate("window.auditConfirm=window.confirm;window.confirm=()=>false;[...document.querySelectorAll('article.panel')].find(x=>x.querySelector('h2').textContent==='공학관 1224호 수정').querySelector('.danger').click()");
-    assert.ok((await (await fetch(accessUrl+'api/catalog')).json()).labs.some(l=>l.id===createdLab), 'Cancel keeps lab');
+    assert.ok((await (await fetch(accessUrl+'api/catalog',{headers:apiHeaders})).json()).labs.some(l=>l.id===createdLab), 'Cancel keeps lab');
     await evaluate("window.confirm=()=>true;[...document.querySelectorAll('article.panel')].find(x=>x.querySelector('h2').textContent==='공학관 1224호 수정').querySelector('.danger').click()");
     await wait("![...document.querySelectorAll('article.panel h2')].some(x=>x.textContent==='공학관 1224호 수정')");
     await evaluate('window.confirm=window.auditConfirm');
@@ -237,7 +386,7 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
     assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth'), 'Lab management mobile overflow');
     await shot('ui-lab-management');
     regression.lab_management = true;
-    const remaining = (await (await fetch(accessUrl+'api/catalog')).json()).labs.length;
+    const remaining = (await (await fetch(accessUrl+'api/catalog',{headers:apiHeaders})).json()).labs.length;
     await evaluate('window.confirm=()=>true');
     for (let count=remaining; count>0; count--) {
       await wait("document.querySelector('article.panel .danger:not(:disabled)')");
@@ -245,7 +394,7 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
       await wait(`document.querySelectorAll('article.panel').length===${count-1}`);
     }
     await evaluate('window.confirm=window.auditConfirm');
-    assert.equal((await (await fetch(accessUrl+'api/catalog')).json()).labs.length,0);
+    assert.equal((await (await fetch(accessUrl+'api/catalog',{headers:apiHeaders})).json()).labs.length,0);
     await click('프로그램 설치');
     await wait("document.body.innerText.includes('먼저 실습실을 만들어 주세요')");
     assert.equal(await evaluate("!!document.querySelector('#request')"),false,'No chat dead end without a lab');
@@ -260,12 +409,18 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
     await fill('input[placeholder="예: 공학관 1224호"]','공학관 1224호 다시 시작');
     await click('실습실 추가');
     await wait("document.querySelector('#manual-connection') && document.body.innerText.includes('공학관 1224호 다시 시작')");
-    const recreated = (await (await fetch(accessUrl+'api/catalog')).json()).labs;
+    const recreated = (await (await fetch(accessUrl+'api/catalog',{headers:apiHeaders})).json()).labs;
     assert.equal(recreated.length,1,'Create exactly one lab');
     assert.equal(await evaluate("document.querySelector('#lab').value"),recreated[0].id,'New lab selected for PC registration');
     await click('프로그램 설치'); await wait("document.querySelector('#request')");
     regression.empty_labs_recovery = true;
   }
+  assert.equal(await evaluate("document.cookie.includes('installone_session')"), false, 'Session must be HttpOnly');
+  await click('로그아웃'); await wait("document.querySelector('#operator-password')");
+  assert.equal(await evaluate("!!document.querySelector('#request')"), false, 'Logout clears management UI');
+  assert.equal(await evaluate("Object.keys(localStorage).some(key=>key.startsWith('installone-'))"), false, 'Logout clears local navigation and old drafts');
+  await shot('ui-operator-logout');
+  regression.operator_auth = { anonymous_api_denied:true, login:true, http_only:true, logout:true, local_data_cleared:true };
   regression.runtime_errors = errors;
   await fs.writeFile(path.join(outputDir,'ui-regression.json'),JSON.stringify(regression,null,2));
   assert.deepEqual(errors,[]);

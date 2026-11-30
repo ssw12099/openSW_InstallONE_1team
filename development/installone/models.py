@@ -2,11 +2,12 @@
 import ipaddress
 from typing import Literal
 from uuid import UUID
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
 
 # Development fixtures only; never registered automatically in SSH mode.
 MOCK_PACKAGES = [('Git', 'Git.Git', '2.49.0'), ('Visual Studio Code', 'Microsoft.VisualStudioCode', '1.99.3'),
                  ('7-Zip', '7zip.7zip', '24.09'), ('VLC media player', 'VideoLAN.VLC', '3.0.21')]
+AI_TEXT_LIMIT = 6000
 
 
 class StrictModel(BaseModel):
@@ -97,13 +98,15 @@ class ProgramRequest(StrictModel):
 
 
 class AIResult(StrictModel):
+    # Provider metadata is not part of the model's generated JSON contract.
+    _ai_call: dict | None = PrivateAttr(default=None)
     status: Literal['ready', 'clarify', 'unsupported', 'answer']
     seats: list[int] = Field(max_length=200)
     all_seats: bool
     profile: str = Field(max_length=120)
     version: str = Field(max_length=64)
     scope: str = Field(max_length=30)
-    question: str = Field(max_length=1200)
+    question: str = Field(max_length=AI_TEXT_LIMIT)
     unsupported: list[str] = Field(max_length=20)
 
 

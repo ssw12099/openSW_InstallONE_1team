@@ -1,3 +1,4 @@
+from auth_fixture import login
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import threading
@@ -37,6 +38,7 @@ class ProgramTests(unittest.TestCase):
         self.app = create_app(self.root / 'db', self.settings)
         self.client = TestClient(self.app, base_url='http://127.0.0.1')
         self.client.__enter__()
+        login(self.client)
         self.addCleanup(self.client.__exit__, None, None, None)
         self.catalog = self.client.get('/api/catalog').json()
         self.headers = {'X-InstallONE-Token': self.catalog['token']}
@@ -144,7 +146,29 @@ class OnboardingTests(unittest.TestCase):
                 self.assertEqual(config['public_key'], public_key())
                 self.assertEqual(config['controller_ip'],'192.168.50.2')
                 self.assertIn('Start.cmd',z.namelist())
+                launcher = z.read('Start.cmd').decode()
+                self.assertIn('if "%errorlevel%"=="2" exit /b 0\r\npause', launcher)
             with self.assertRaises(ValueError): kit(self.settings,'192.168.50.99',runner)
+
+    def test_simultaneous_kit_downloads_generate_only_one_controller_key(self):
+        (self.folder/'controller_ed25519').unlink()
+        (self.folder/'controller_ed25519.pub').unlink()
+        ready = threading.Barrier(4)
+        def generate(args, **options):
+            self.assertEqual(options['timeout'], 30)
+            time.sleep(.1)  # Allow competing requests to reach the shared key boundary.
+            (self.folder/'controller_ed25519').write_text('test-private-do-not-export')
+            (self.folder/'controller_ed25519.pub').write_text(public_key())
+        runner = Mock(side_effect=generate)
+        def download():
+            ready.wait(5)
+            return kit(self.settings, '192.168.50.2', runner)
+        with patch('installone.onboarding.local_addresses', return_value=['192.168.50.2']), ThreadPoolExecutor(4) as pool:
+            futures = [pool.submit(download) for _ in range(4)]
+            for future in futures:
+                with zipfile.ZipFile(io.BytesIO(future.result())) as archive:
+                    self.assertNotIn(b'test-private', archive.read('Prepare-PC.ps1'))
+        runner.assert_called_once()
 
     def test_trusted_enrollment_reuses_saved_credentials_and_strict_host_keys(self):
         record = self.record()

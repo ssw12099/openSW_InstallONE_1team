@@ -1,7 +1,10 @@
 """Conversation, confirmation and worker lifecycle share one server-owned plan."""
 from concurrent.futures import ThreadPoolExecutor
+from collections import Counter
+from datetime import datetime
 import json
-from .ai import AIError, Interpreter
+import re
+from .ai import AIError, Interpreter, reject_secrets
 from .models import AIResult
 from .executors import SSHExecutor
 from .settings import digest
@@ -32,28 +35,86 @@ class Service:
                     registry=digest(registered), ai=self.settings.ai, mode=self.settings.executor,
                     configuration={d['id']: self.settings.fingerprint(d['credential_id']) for d in devices})
 
-    def job_context(self, db, job_id, lab):
-        row = db.execute('SELECT jobs.mode,jobs.state,plans.snapshot FROM jobs JOIN plans ON jobs.plan_id=plans.id WHERE jobs.id=?', (job_id,)).fetchone()
+    def result_context(self, db, job_id, item):
+        detail = json.loads(item['detail'])
+        reason = detail.get('reason')
+        events = db.execute('SELECT stage,created FROM events WHERE job_id=? AND device_id=? ORDER BY id DESC LIMIT 8', (job_id, item['device_id'])).fetchall()
+        timeline = [dict(stage=e['stage'], at=e['created']) for e in reversed(events)
+                    if e['stage'] in JOB_STATES | {'connection','preflight','install','verification','reconcile'}]
+        evidence = {}
+        for key in ('version', 'pip'):
+            if isinstance(detail.get(key), str) and re.fullmatch(r'[0-9]+(?:\.[0-9]+){1,3}', detail[key]):
+                evidence[key] = detail[key]
+        if detail.get('example') == '42':
+            evidence['example'] = '42'
+        if type(detail.get('installer_exit_code')) is int:
+            evidence['installer_exit_code'] = detail['installer_exit_code']
+        for key in ('scope_verified', 'student_verified'):
+            if type(detail.get(key)) is bool:
+                evidence[key] = detail[key]
+        return dict(seat=item['seat'], status=item['status'] if item['status'] in JOB_STATES else 'unknown',
+            reason=reason if isinstance(reason, str) and reason in JOB_STATES else '',
+            stage=timeline[-1]['stage'] if timeline else '', evidence=evidence, timeline=timeline,
+            recorded_at=events[0]['created'] if events else None,
+            locked=bool(db.execute('SELECT 1 FROM locks WHERE device_id=?', (item['device_id'],)).fetchone()))
+
+    def job_context(self, db, job_id, lab, include_history=True):
+        row = db.execute('SELECT jobs.mode,jobs.state,jobs.created,plans.snapshot FROM jobs JOIN plans ON jobs.plan_id=plans.id WHERE jobs.id=?', (job_id,)).fetchone()
         if not row:
             raise LookupError('작업을 찾을 수 없습니다.')
         plan = json.loads(row['snapshot'])
         if plan['lab_id'] != lab:
             raise ValueError('선택한 실습실의 작업만 함께 볼 수 있습니다.')
-        results = []
-        for item in db.execute('SELECT device_id,seat,status,detail FROM results WHERE job_id=? ORDER BY seat', (job_id,)):
-            detail = json.loads(item['detail'])
-            reason = detail.get('reason')
-            event = db.execute('SELECT stage FROM events WHERE job_id=? AND device_id=? ORDER BY id DESC LIMIT 1', (job_id, item['device_id'])).fetchone()
-            stage = event['stage'] if event else ''
-            results.append(dict(seat=item['seat'], status=item['status'] if item['status'] in JOB_STATES else 'unknown',
-                reason=reason if isinstance(reason, str) and reason in JOB_STATES else '',
-                stage=stage if stage in JOB_STATES | {'connection','preflight','install','verification','reconcile'} else '',
-                locked=bool(db.execute('SELECT 1 FROM locks WHERE device_id=?', (item['device_id'],)).fetchone())))
-        # Only server-defined states leave the machine; raw logs, addresses and credentials stay local.
-        return dict(mode=row['mode'], state=row['state'],
+        results = [self.result_context(db, job_id, item) for item in
+                   db.execute('SELECT device_id,seat,status,detail FROM results WHERE job_id=? ORDER BY seat', (job_id,))]
+        last = db.execute('SELECT MAX(created) FROM events WHERE job_id=?', (job_id,)).fetchone()[0]
+        elapsed = max(0, round((datetime.fromisoformat(last) - datetime.fromisoformat(row['created'])).total_seconds(), 1)) if last else None
+        # Allowlisted evidence only; raw messages, addresses, paths and credentials stay local.
+        context = dict(mode=row['mode'], state=row['state'], observed_at=now(), created=row['created'],
+                    last_event_at=last, elapsed_seconds=elapsed, counts=dict(Counter(r['status'] for r in results)),
                     profile={k:plan['profile'][k] for k in ('id','name','version','scope')}, results=results)
+        if include_history:
+            registered = {d['seat']: d['device_uuid'] for d in db.execute('SELECT seat,device_uuid FROM devices WHERE lab_id=?', (lab,))}
+            original = {d['seat']: d for d in plan['devices']}
+            for result in results:
+                result['registered_target_matches'] = registered.get(result['seat']) == original[result['seat']]['device_uuid']
+            # Match snapshot UUIDs locally, then take the latest attempt, including failures and work still running.
+            later = db.execute('''WITH matching AS (
+                SELECT r.*,j.created,p.snapshot,d.value AS device_snapshot,
+                       json_extract(o.value,'$.seat') AS original_seat,
+                       ROW_NUMBER() OVER (PARTITION BY json_extract(o.value,'$.id')
+                                         ORDER BY j.created DESC,j.id DESC) AS position
+                FROM jobs j JOIN plans p ON p.id=j.plan_id JOIN results r ON r.job_id=j.id
+                JOIN json_each(p.snapshot,'$.devices') d ON json_extract(d.value,'$.id')=r.device_id
+                JOIN json_each(?,'$.devices') o ON json_extract(o.value,'$.device_uuid')=json_extract(d.value,'$.device_uuid')
+                WHERE json_extract(p.snapshot,'$.lab_id')=? AND json_extract(p.snapshot,'$.profile.id')=?
+                  AND j.mode=? AND j.created>?
+            ) SELECT * FROM matching WHERE position=1 ORDER BY original_seat''',
+                (row['snapshot'], lab, plan['profile']['id'], row['mode'], row['created'])).fetchall()
+            context['later_results'] = []
+            for item in later:
+                newer = json.loads(item['snapshot'])['profile']
+                newer_device = json.loads(item['device_snapshot'])
+                result = self.result_context(db, item['job_id'], item)
+                result.update(seat=item['original_seat'], recorded_seat=item['seat'], job_created=item['created'],
+                    profile={k:newer[k] for k in ('id','name','version','scope')},
+                    same_profile=all(plan['profile'].get(k) == newer.get(k) for k in ('id','version','scope','engine','package_id','executable')),
+                    same_connection=original[item['original_seat']]['credential_id'] == newer_device['credential_id'])
+                context['later_results'].append(result)
+            recent = db.execute('''SELECT jobs.id FROM jobs JOIN plans ON jobs.plan_id=plans.id
+                WHERE json_extract(plans.snapshot,'$.lab_id')=? AND json_extract(plans.snapshot,'$.profile.id')=?
+                AND jobs.id!=? AND jobs.created<=? ORDER BY jobs.created DESC,jobs.id DESC LIMIT 3''',
+                (lab, plan['profile']['id'], job_id, row['created'])).fetchall()
+            context['recent_jobs'] = []
+            for previous in recent:
+                other = self.job_context(db, previous['id'], lab, include_history=False)
+                for result in other['results']:
+                    result.pop('timeline')
+                context['recent_jobs'].append(other)
+        return context
 
     def turn(self, request):
+        reject_secrets(request.text, self.settings)
         text = request.text.strip()
         if not text:
             raise ValueError('요청을 입력하세요.')
@@ -96,6 +157,10 @@ class Service:
                 raw = self.interpreter.interpret(messages, {**catalog, 'previous_selection': selection, 'job': job})
                 result = AIResult.model_validate(raw.model_dump() if isinstance(raw, AIResult) else raw)
                 response = result.model_dump()
+                if isinstance(raw, AIResult) and raw._ai_call:
+                    response['ai_call'] = raw._ai_call
+                if job:
+                    response['evidence_at'] = job['observed_at']
             except AIError as exc:
                 response = dict(status='ai_error', question=str(exc), error_code=exc.code, http_status=exc.http_status)
             except ValueError:

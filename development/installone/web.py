@@ -21,6 +21,7 @@ from .settings import ROOT, Settings
 from .storage import Conflict, Store, dump, now, uid
 from .onboarding import EnrollmentInput, SetupInput, enroll, kit, local_addresses
 from .ai import AIError
+from .security import OperatorAuth, private_directory, protect_tree
 
 
 def source_digest():
@@ -73,18 +74,25 @@ class DevicesInput(StrictModel):
     devices: list[Device] = Field(min_length=1, max_length=200)
 
 
+class LoginInput(StrictModel):
+    password: str = Field(min_length=1, max_length=128)
+
+
 def create_app(db_path=None, settings=None, executor=None, interpreter=None):
     settings = settings or Settings()
     db_path = Path(db_path or ROOT / 'runtime' / f'{settings.executor}.sqlite3')
     token = secrets.token_urlsafe(32)
+    auth = OperatorAuth(db_path.parent / 'operator.json')
     rate_windows = {}
     discovered = {}
     info = {'started': now(), 'source_sha256': source_digest(), 'ai': settings.ai, 'executor': settings.executor,
-            'auth': 'localhost 직접 접속 / 로그인 미구현'}
+            'auth': '관리 담당자 로그인 / localhost 전용'}
 
     @asynccontextmanager
     async def lifespan(app):
-        db_path.parent.mkdir(parents=True, exist_ok=True)
+        private_directory(db_path.parent)
+        if auth.path.exists():
+            protect_tree(auth.path)
         lock = open(str(db_path) + '.lock', 'a+b')
         try:
             if os.fstat(lock.fileno()).st_size == 0:
@@ -113,6 +121,7 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None):
             lock.close()
 
     app = FastAPI(title='InstallONE FR-01', lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.auth = auth
 
     app.add_middleware(BodyLimit)
 
@@ -122,8 +131,10 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None):
         if peer not in ('127.0.0.1', '::1', 'testclient') or request.url.hostname not in ('localhost', '127.0.0.1', '[::1]', '::1'):
             return JSONResponse({'detail': 'localhost 개발 모드만 허용합니다.'}, status_code=403)
         if request.url.path.startswith('/api/'):
-            category = 'ai' if request.url.path in ('/api/ai/check', '/api/conversations/turn', '/api/programs/search') else 'read' if request.method in ('GET', 'HEAD') else 'write'
-            limit = {'ai': 30, 'read': 1200, 'write': 240}[category]
+            if request.url.path not in ('/api/auth/status', '/api/auth/login') and not auth.authenticated(request.cookies.get(auth.COOKIE)):
+                return JSONResponse({'detail': '담당자 로그인이 필요합니다.'}, status_code=401, headers={'Cache-Control': 'no-store'})
+            category = 'login' if request.url.path == '/api/auth/login' else 'ai' if request.url.path in ('/api/ai/check', '/api/conversations/turn', '/api/programs/search') else 'read' if request.method in ('GET', 'HEAD') else 'write'
+            limit = {'login': 5, 'ai': 30, 'read': 1200, 'write': 240}[category]
             start, count = rate_windows.get(category, (monotonic(), 0))
             current = monotonic()
             if current - start >= 60:
@@ -167,6 +178,26 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None):
 
     def service():
         return app.state.service
+
+    @app.get('/api/auth/status')
+    def auth_status(request: Request):
+        return {'configured': auth.path.is_file(), 'authenticated': auth.authenticated(request.cookies.get(auth.COOKIE)), 'token': token}
+
+    @app.post('/api/auth/login')
+    def login(body: LoginInput):
+        session = auth.login(body.password)
+        if not session:
+            return JSONResponse({'detail': '비밀번호를 확인해 주세요.'}, status_code=401)
+        response = JSONResponse({'authenticated': True})
+        response.set_cookie(auth.COOKIE, session, httponly=True, samesite='strict', max_age=auth.LIFETIME, path='/')
+        return response
+
+    @app.post('/api/auth/logout')
+    def logout(request: Request):
+        auth.logout(request.cookies.get(auth.COOKIE))
+        response = JSONResponse({'authenticated': False})
+        response.delete_cookie(auth.COOKIE, path='/', httponly=True, samesite='strict')
+        return response
 
     @app.get('/api/catalog')
     def catalog():

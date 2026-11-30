@@ -1,13 +1,19 @@
 """HaiGPT only interprets; mock parsing is an explicitly selected development mode."""
 import json
 import re
+from contextlib import nullcontext
+from datetime import datetime, timezone
 import httpx
 from pydantic import ValidationError
-from .models import AIResult
+from .models import AIResult, AI_TEXT_LIMIT
 from .settings import GATEWAY
+from .ai_budget import AIBudget, BudgetExceeded
 
 
 ERROR_MESSAGES = {
+    'sensitive_input': '비밀번호·개인키·API 키로 보이는 내용이 있어 저장하거나 AI에 보내지 않았습니다. 비밀값을 지운 뒤 보내 주세요. 이전 대화에 포함되어 있다면 새 대화를 시작하세요.',
+    'usage_limited': 'AI 사용 한도에 도달했거나 다른 답변을 처리하고 있습니다. 요청은 자동 재전송하지 않습니다. 진행 중인 답변 또는 다음 날의 사용 한도를 확인해 주세요.',
+    'request_too_large': '함께 전달할 대화와 작업 기록이 너무 큽니다. 새 대화에서 필요한 작업만 연결해 질문해 주세요. 기록 자체가 큰 경우 관리자가 확인해야 합니다. 다음 날을 기다려도 이 제한은 풀리지 않으며 설치는 시작하지 않았습니다.',
     'configuration_error': 'HaiGPT 키와 모델 설정을 확인해 주세요. 키는 development/.env에서만 읽습니다.',
     'authentication_failed': 'HaiGPT 인증에 실패했습니다. 키가 유효하고 활성화되어 있는지 확인해 주세요.',
     'credits_exhausted': 'HaiGPT 크레딧이 부족합니다. 계정 잔액을 확인한 뒤 다시 요청해 주세요.',
@@ -41,9 +47,56 @@ def strict_json(text):
     return json.loads(text, object_pairs_hook=pairs)
 
 
+SECRET_LABEL = r'''(?:password|passwd|비밀번호|암호|api[ _-]?key|API\s*키|access[ _-]?token|secret|authorization)["']?'''
+SENSITIVE = re.compile(r'-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----|\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16})\b|'
+                       + SECRET_LABEL + r'\s*[:=]\s*\S+|'
+                       + SECRET_LABEL + r'''\s*(?:는|은)\s*(?:["'“‘][^"'”’\r\n]+["'”’]|(?=[!-~]*[A-Za-z0-9])[!-~]+(?=$|\s|입니다|이에요|예요))''', re.IGNORECASE)
+
+
+def reject_secrets(value, settings):
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    key = settings.secrets().get('HAIGPT_API_KEY')
+    if SENSITIVE.search(text) or (isinstance(key, str) and len(key) >= 8 and key in text):
+        raise AIError('sensitive_input')
+
+
+def compact_job_context(job):
+    if not job:
+        return job
+    result = dict(job)
+    for name in ('results', 'later_results'):
+        rows = job.get(name, [])
+        if len(rows) <= 20:
+            continue
+        retained, groups = [], {}
+        for row in rows:
+            if (row['status'] not in {'installed', 'reused', 'verified_after_review', 'mock_installed', 'mock_reused'}
+                    or row.get('locked') or row.get('reason') or not row.get('recorded_at')
+                    or any(row.get(flag) is False for flag in ('registered_target_matches', 'same_profile', 'same_connection'))
+                    or row.get('recorded_seat', row['seat']) != row['seat']):
+                retained.append(row)
+                continue
+            common = {k:v for k,v in row.items() if k not in ('seat', 'recorded_seat', 'recorded_at', 'timeline')}
+            # Preserve stage order and evidence; only per-seat timestamps become an explicit range.
+            if 'timeline' in row:
+                common['timeline_stages'] = [event['stage'] for event in row['timeline']]
+            key = json.dumps(common, sort_keys=True, ensure_ascii=False)
+            group = groups.setdefault(key, {**common, 'seats': [], 'recorded_at_range': [None, None]})
+            group['seats'].append(row['seat'])
+            if row.get('recorded_at'):
+                times = [t for t in group['recorded_at_range'] + [row['recorded_at']] if t]
+                group['recorded_at_range'] = [min(times), max(times)]
+        result[name] = retained
+        result[name + '_groups'] = list(groups.values())
+    if 'recent_jobs' in job:
+        result['recent_jobs'] = [compact_job_context(previous) for previous in job['recent_jobs']]
+    return result
+
+
 class Interpreter:
-    def __init__(self, settings, transport=None):
+    def __init__(self, settings, transport=None, budget=None):
         self.settings, self.transport = settings, transport
+        self.budget = budget or AIBudget(settings.env_path.parent / 'runtime/ai-usage.sqlite3')
 
     def configuration(self):
         secrets = self.settings.secrets()
@@ -55,8 +108,11 @@ class Interpreter:
 
     def request(self, method, path, payload=None):
         key, _ = self.configuration()
+        if payload is not None:
+            reject_secrets(payload, self.settings)
         try:
-            with httpx.Client(timeout=httpx.Timeout(45, connect=10), follow_redirects=False,
+            reservation = self.budget.reserve(len(json.dumps(payload, ensure_ascii=False).encode())) if method == 'POST' else nullcontext()
+            with reservation, httpx.Client(timeout=httpx.Timeout(45, connect=10), follow_redirects=False,
                               transport=self.transport, trust_env=False,
                               headers={'Authorization': f'Bearer {key}', 'User-Agent': 'InstallONE/1.0'}) as client:
                 with client.stream(method, GATEWAY + path, json=payload) as response:
@@ -72,7 +128,12 @@ class Interpreter:
             text = content.decode('utf-8')
             if key in text:
                 raise AIError('response_invalid')
-            return strict_json(text)
+            parsed = strict_json(text)
+            if key in json.dumps(parsed, ensure_ascii=False):
+                raise AIError('response_invalid')
+            return parsed
+        except BudgetExceeded as exc:
+            raise AIError(exc.code) from None
         except AIError:
             raise
         except httpx.TimeoutException:
@@ -99,7 +160,7 @@ class Interpreter:
         available = [{k:p[k] for k in ('id','name','aliases','package_id','version','scope') if k in p}
                      for p in catalog.get('profiles', [])]
         context = dict(lab_id=catalog.get('lab_id'), seats=catalog.get('seats', []), profiles=available,
-                       previous_selection=catalog.get('previous_selection'), job=catalog.get('job'))
+                       previous_selection=catalog.get('previous_selection'), job=compact_job_context(catalog.get('job')))
         system = '''너는 InstallONE의 비전공자 조교·교직원을 돕는 대화 도우미다.
 사용자는 양식을 배울 필요가 없다. 문장 순서, 존댓말/반말, 줄임말, 띄어쓰기, 오타,
 한글 수사, 간접적인 부탁이 달라도 전체 의미로 이해한다. 특정 예문이나 키워드의 일치를 요구하지 않는다.
@@ -121,6 +182,9 @@ unsupported=등록되지 않은 제품의 설치 또는 제공하지 않는 실�
 - 여러 프로그램을 한꺼번에 말해도 의도를 이해하고 보존한다. 현재 실행은 한 작업에 하나이므로
   무엇부터 할지 묻는다. 사용자가 하나를 고르면 앞서 말한 대상과 결합한다.
 - 질문/설명은 question에 자연스러운 한국어로 적는다. 기술 용어는 풀어 쓰고 사용자가 바로 할 수 있는 다음 단계를 제안한다.
+  제목과 설명 문장에 다른 언어의 조사·접속 표현·문장을 섞지 않는다. 프로그램명, 버전, 식별자와 인용한 오류 원문은 그대로 보존한다.
+  이전 AI 답변에 언어가 섞였더라도 따라 쓰지 않는다. 전송 전에 제목과 설명 전체를 다시 읽고 한국어 문장으로 정리한다.
+- 답변은 일반 텍스트와 줄바꿈으로 쓴다. 마크다운 굵게 표시, 표, 코드 블록은 사용하지 않는다.
 
 설치 계획 계약:
 - profile은 등록 ID 또는 빈 문자열. 프로그램 사용 목적만 있고 제품이 불명확하면 설치를 확정하지 않는다.
@@ -129,6 +193,7 @@ unsupported=등록되지 않은 제품의 설치 또는 제공하지 않는 실�
   제외 조건이 있으면 false. 위치와 번호의 대응 정보가 없으면 좌석 번호를 추정하지 않는다.
 - 명시하지 않은 version/scope는 빈 문자열. scope는 remote_user 또는 machine.
   remote_user는 원격 관리 계정 전용이며 학생 계정에 자동 적용되지 않는다.
+  원격 관리 계정용 작업이 검증된 경우 요청하지 않은 학생 계정 시험을 해결 절차로 요구하지 않는다.
   machine은 모든 사용자용 설치를 뜻하지만 학생 계정에서 실제 사용 가능한지는 별도 검증이다.
   다른 값을 명시하면 보존한다. 직전 제안에 동의하거나 등록 기본값을 수락하면 이전 값은 철회한다.
   프로그램을 바꾸면 이전 제품의 버전/범위 지정도 철회하고 새로 명시한 값만 남긴다.
@@ -136,7 +201,46 @@ unsupported=등록되지 않은 제품의 설치 또는 제공하지 않는 실�
   미지원 제품을 비슷한 다른 제품으로 대체하지 않는다. unsupported 목록에는 미지원 항목만 넣는다.
 
 설치 문제와 결과:
-- job은 서버가 수집한 해당 작업의 현재 상태다. 사용자의 주장과 확인된 사실을 구분한다.
+- 큰 작업은 results_groups와 later_results_groups에 같은 성공 근거·단계·장치 일치 조건을 가진 좌석들을 묶는다.
+  seats의 각 좌석에 공통 결과가 적용된다. results/later_results의 개별 결과와 그룹을 모두 읽는다.
+  recorded_at_range는 그룹 내 마지막 기록 시각의 최소·최대이며 개별 좌석의 정확한 시각이 아니다.
+  timeline_stages는 단계 순서만 보존한다. 그룹에 없는 개별 시각이나 소요 시간을 추정하지 않는다.
+- job.results는 선택한 작업에 저장된 결과이며 PC의 실시간 상태가 아니다. 실제 검증 값, 설치기 종료 코드, 최근 단계와 시각이 있다.
+  마지막 상태만 보지 말고 timeline을 읽어 연결 실패, 설치기 오류, 검증 실패, 응답 불명 후 복구를 구분한다.
+  installer_exit_code가 없으면 설치기가 성공/실패했다고 추정하지 않는다. verified_after_review는
+  기록된 시각에 설치는 검증됐지만 최초 설치 명령의 완료 여부와 신규/재사용 구분은 미확정이다.
+- later_results는 선택한 작업보다 나중에 시작된 작업 중, 같은 실습실·장치 UUID·프로그램·실행 모드의
+  장치별 마지막 작업 결과다. UUID 자체는 전달되지 않는다. seat는 선택한 작업의 좌석, recorded_seat는 나중 작업의 좌석이다.
+  과거 실패를 설명한 뒤 반드시 이후 결과와 기록 시각을 함께 확인한다. 결과 분석·다음 조치·FAQ에 모두 적용한다.
+  registered_target_matches=false이면 현재 좌석에 같은 장치가 등록됐다고 할 수 없다.
+  same_profile=false이면 버전·범위·설치 대상 설정이 다르며, same_connection=false이면 연결 계정 별칭이 다르다.
+  이 경우 원래 요청 범위의 복구 완료라고 단정하지 않는다. 같은 연결 별칭도 실제 계정 설정 불변을 보증하지 않는다.
+  장치가 일치하고 same_profile/same_connection=true이며 나중 결과가 installed/reused/verified_after_review이면
+  그 기록 시각에 검증 완료됐다고 설명하고 과거 실패만으로 재설치·재시도를 권하지 않는다.
+  나중 결과가 실패/진행 중/확인 필요이거나 locked=true이면 앞선 성공으로 해결됐다고 하지 않는다.
+  선택한 작업도 재조회로 갱신될 수 있으므로 recorded_at을 비교하고 더 오래된 결과를 최신 상태로 사용하지 않는다.
+  later_results가 없다는 것은 이후 일치 기록이 없다는 뜻이며, 실패가 지금도 계속된다는 증거가 아니다.
+  연결 실패뿐이면 설치 재시도보다 PC 연결 화면의 해당 좌석 '다시 확인'을 먼저 안내한다.
+- 결과 분석 요청에는 성공/실패/확인 필요 좌석, 확인된 근거, 아직 모르는 원인, 다음 한 단계를 짧게 설명한다.
+  요청한 범위에서 검증이 끝났으면 그 사실을 말하고 불필요한 추가 조치를 요구하지 않는다.
+  이후 검증을 근거로 해결됐다고 설명할 때는 '저장된 기록 기준이며 현재 PC를 실시간 점검한 것은 아니다'라는 뜻을 반드시 함께 말한다.
+  원격 관리 계정 범위가 검증됐고 학생 계정 사용을 요청하지 않았다면 학생 계정 확인을 다음 필수 조치로 제안하지 않는다.
+  시각을 언급하면 ISO 시각의 오프셋을 확인해 한국 시간(UTC+09:00)으로 설명한다.
+  비전공자가 따라 할 수 있게 한 번에 한 단계만 안내하고 결과를 물어본다. 사용자가 조치했다고 해도
+  실제 검증 기록이 갱신되기 전에는 해결 완료라고 하지 않는다. observed_at은 DB 기록 조회 시각이며
+  PC 실시간 점검 시각이 아니다. recorded_at은 저장된 마지막 단계 시각이다. 과거 검증을 현재 정상 동작 보장으로 말하지 않는다.
+- recent_jobs는 선택한 작업 이전의 같은 실습실·같은 프로그램 작업 최대 3건이며 원인 비교용이다. 동일한 증상이어도 reason,
+  installer_exit_code, 단계가 다르면 같은 원인이라고 묶지 않는다. 과거 좌석과 현재 장치가 동일하다고 단정하지 않는다.
+  같은 원인이라는 근거가 없으면 '비슷한 증상, 원인 미확정'으로 분류한다.
+  elapsed_seconds는 요청부터 마지막 기록까지의 시간으로 대기·수동 확인 시간도 포함한다.
+  배포 방식/조건을 통제한 비교 실험이 아니므로 동시·단계적 배포 성능이나 개선율을 만들어내지 않는다.
+- FAQ 요청에는 '초안'임을 표시하고 문의/증상, 확인된 근거, 가능한 원인, 확인 순서, 해결 확인 기준을 작성한다.
+  전체를 2500자 이내로 간결하게 구성하고 마지막 기준까지 완결된 문장으로 마친다. 공간이 부족하면 중복 설명을 줄인다.
+  시도한 조치와 확인된 결과를 구분한다. 최근 기록에 없는 사례나 해결 절차를 성공 사례로 꾸미지 않는다.
+  FAQ는 이 대화에만 저장되며 외부 전송·게시하지 않는다.
+- 지금 제공하는 조치는 상태 재조회와 사용자 확인 후 등록 프로필 재시도다. 설정 변경, 업데이트,
+  원격 명령 실행은 자동 지원하지 않는다. 필요한 경우 관리자 점검을 제안하고 지원 범위를 솔직히 설명한다.
+- job은 서버가 저장한 해당 작업의 결과다. 사용자의 주장과 확인된 사실을 구분한다.
   실패한 PC만 언급하면 이 결과에서 식별한다. job이 없거나 증거가 부족하면 필요한 작업/좌석/오류 문구만 묻는다.
 - 상태/이유/단계를 근거로 쉬운 말로 설명한다. 관측 사실, 가능한 원인, 다음 확인을 구분한다.
   연결 실패만으로 전원이 꺼졌다고 하거나 성공 기록만으로 학생 계정에서도 된다고 단정하지 않는다.
@@ -172,7 +276,20 @@ question은 ready 이외의 상태에서 반드시 채운다. 출력은 JSON만 
                 raise AIError('incomplete_response')
             if choice.get('finish_reason') != 'stop' or message.get('tool_calls') or message.get('refusal') or not isinstance(message.get('content'), str):
                 raise ValueError()
-            return AIResult.model_validate(strict_json(message['content']))
+            result = AIResult.model_validate(strict_json(message['content']))
+            try:
+                reject_secrets(result.model_dump(), self.settings)
+            except AIError:
+                raise AIError('response_invalid') from None
+            # Schema-constrained output can hit the character ceiling even with finish_reason=stop.
+            if len(result.question) == AI_TEXT_LIMIT:
+                raise AIError('incomplete_response')
+            usage = data.get('usage')
+            usage = usage if isinstance(usage, dict) else {}
+            result._ai_call = dict(model=model, completed_at=datetime.now(timezone.utc).isoformat(),
+                usage={k: usage[k] for k in ('prompt_tokens', 'completion_tokens', 'total_tokens')
+                       if type(usage.get(k)) is int and usage[k] >= 0})
+            return result
         except AIError:
             raise
         except (ValueError, TypeError, KeyError, IndexError, ValidationError):
@@ -181,6 +298,9 @@ question은 ready 이외의 상태에서 반드시 채운다. 출력은 JSON만 
 
 def mock_result(messages, catalog):
     # shortcut: 개발 시연용 규칙이며 자유로운 의미 분석은 HaiGPT 모드에서 검증한다.
+    if catalog.get('job') and re.search(r'분석|원인|FAQ|무엇부터', messages[-1]['content'], re.I):
+        return AIResult(status='answer', seats=[], all_seats=False, profile='', version='', scope='', unsupported=[],
+            question='모의 AI에서는 실제 원인 분석이나 FAQ를 생성하지 않습니다. 실제 HaiGPT 모드에서 이 작업을 선택해 질문해 주세요.')
     seats, profile, all_seats, version, scope = [], '', False, '', ''
     unsupported = []
     for msg in messages:

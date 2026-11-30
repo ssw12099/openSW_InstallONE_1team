@@ -1,29 +1,48 @@
-import { useState } from 'react';
-import { ArrowRight, Sparkles, Check, Package, RotateCcw } from 'lucide-react';
-import { api, scopeName } from '../api';
+import { useRef } from 'react';
+import { ArrowRight, Sparkles, Check, Package, RotateCcw, LoaderCircle } from 'lucide-react';
+import { api, date, label, scopeName } from '../api';
 import Transcript from './Transcript';
-export default function Conversation({ lab, profiles, conversation, setConversation, busy, run, onJob, onPrograms, job, refresh, onNew }) {
-  const draftKey = 'installone-draft:' + lab + ':' + (conversation?.conversation_id || job?.id || 'new');
-  const [text, setText] = useState(() => localStorage.getItem(draftKey) || '');
-  function saveDraft(value) { setText(value); localStorage.setItem(draftKey, value); }
-  function clearDraft() { setText(''); localStorage.removeItem(draftKey); }
-  const [editing, setEditing] = useState(() => Boolean(localStorage.getItem(draftKey)));
+export default function Conversation({ lab, profiles, conversation, draft, setDraft, sendTurn, turnState, busy, run, onJob, onPrograms, job, refresh, onNew }) {
+  const panel = useRef(null);
+  const draftKey = `${lab}:${conversation?.conversation_id || job?.id || 'new'}`;
+  const text = draft?.key === draftKey ? draft.text : '';
+  const editing = draft?.key === draftKey && draft.editing;
+  function saveDraft(value) { setDraft({ key: draftKey, text: value, editing }); }
+  function clearDraft() { setDraft(null); }
+  function setEditing(value) { setDraft(current => ({ key: draftKey, text: current?.key === draftKey ? current.text : '', editing: value })); }
   const plan = conversation?.status === 'ready' ? conversation.plan : null;
+  const waiting = turnState?.status === 'pending' || conversation?.status === 'interpreting';
+  const messages = [...(conversation?.messages || [])];
+  if (turnState?.status === 'pending' && conversation?.status !== 'interpreting') messages.push({ role: 'user', content: turnState.text });
+  const questions = [
+    ['결과·원인 설명', '현재 결과와 실패 원인을 분석하고 다음에 할 일 한 가지만 알려줘. 확인된 사실과 추정은 구분해줘.'],
+    ['다음 조치 안내', '안 된 PC를 해결하려면 지금 무엇부터 확인해야 해? 이미 한 조치와 최신 결과를 보고 안내해줘.'],
+    ['비슷한 오류 비교', '같은 실습실의 최근 작업과 비교해서 비슷한 증상이라도 원인이 다른 경우를 구분해줘. 근거가 없으면 모른다고 말해줘.'],
+    ['FAQ 초안 만들기', '이 문의와 작업 기록으로 다른 조교가 참고할 FAQ 초안을 작성해줘. 증상, 확인된 근거, 가능한 원인, 확인 순서, 해결 확인 기준을 구분해줘.'],
+  ];
   async function reset() { await onNew(); clearDraft(); setEditing(false); }
-  async function send(value) {
+  async function send(value, action) {
+    if (busy || waiting) return;
     await run(async () => {
-      const response = await api('/conversations/turn', { text: value, lab_id: lab || null,
-        conversation_id: conversation?.conversation_id || null, version: conversation?.version || 0, job_id: job?.id || conversation?.job_id || null });
-      clearDraft(); setConversation(response); setEditing(false); localStorage.setItem('installone-conversation', response.conversation_id);
+      await sendTurn({ text: value, lab_id: lab || null,
+        conversation_id: conversation?.conversation_id || null, version: conversation?.version || 0, job_id: job?.id || conversation?.job_id || null }, action);
+      clearDraft(); setEditing(false);
     });
   }
   function submit(event) { event.preventDefault(); send(text); }
-  return <section className="panel request-panel" id="installation">
+  return <section className="panel request-panel" id="installation" ref={panel}>
     <div className="panel-heading"><div className="section-icon"><Sparkles size={21}/></div><h2>{plan && !editing ? '설치할 내용을 확인해 주세요' : '무엇을 도와드릴까요?'}</h2>{(conversation || job) && <button className="icon-button" aria-label="새 요청" disabled={busy} onClick={() => run(reset)}><RotateCcw size={18}/></button>}</div>
     <p className="muted">{plan && !editing ? '프로그램과 대상 PC가 맞으면 아래 버튼을 누르세요.' : '원하는 작업이나 막힌 상황을 편하게 이야기해 주세요. 필요한 것만 여쭤볼게요.'}</p>
-    {job && <div className="job-context"><strong>{job.plan.profile.name} · {job.results.length}대 {job.mode === 'mock' ? '체험 작업' : '설치 작업'}</strong><p>이 작업의 현재 결과를 함께 보고 있어요. 궁금한 점을 그대로 물어보세요.</p></div>}
+    {job && <div className="job-context"><strong>{job.plan.profile.name} · {job.results.length}대 {job.mode === 'mock' ? '체험 작업' : '설치 작업'}</strong><p>{date(job.created)}에 시작한 작업</p><p>이 작업에 저장된 결과: {job.results.map(r => `${r.seat}번 ${label(r.status)}`).join(' · ')}</p><p>질문을 보내면 이후 같은 PC·프로그램의 작업 결과도 확인합니다. 저장된 기록을 읽으며, PC를 실시간 점검하거나 설정을 바꾸지는 않습니다.</p></div>}
     {!conversation && !job && <div className="suggestions"><span>예시로 시작</span>{profiles.slice(0,4).map(p => <button key={p.id} disabled={busy} onClick={() => saveDraft(`전체 PC에 ${p.name} 설치해 줘`)}><Package size={14}/>{p.name.replace(' 실습환경','')}</button>)}<button onClick={onPrograms}>+ 다른 프로그램</button></div>}
-    {conversation?.messages?.length > 0 && <Transcript messages={conversation.messages}/>}
+    {(messages.length > 0 || waiting) && <Transcript messages={messages} pending={waiting} highlightLast={turnState?.status === 'complete'}/>}
+    {conversation?.ai_call && <details className="ai-response-info"><summary>최근 AI 응답 정보</summary><p>{conversation.ai_call.model} · {date(conversation.ai_call.completed_at)}<br/>{conversation.ai_call.usage.total_tokens != null ? `사용 토큰 ${conversation.ai_call.usage.total_tokens}개` : '제공된 토큰 사용량 없음'}{conversation.evidence_at && <><br/>저장된 기록 조회 시각: {date(conversation.evidence_at)} · PC 실시간 점검 시각은 아닙니다.</>}</p></details>}
+    <div className={`turn-feedback ${waiting ? 'pending' : turnState?.status || ''}`} role="status" aria-live="polite" aria-atomic="true">
+      {waiting ? <><LoaderCircle className="spinner" size={19} aria-hidden="true"/><div><strong>{turnState?.action || 'AI 답변'} 처리 중…</strong><p>답변을 기다리고 있어요. 다시 누르지 않아도 됩니다.</p></div></> : turnState?.status === 'complete' ? <><Check size={19} aria-hidden="true"/><strong>답변이 도착했어요.</strong><button className="text-button" onClick={() => panel.current?.querySelector('.conversation .bubble:last-child')?.scrollIntoView({ block: 'start' })}>답변 보기 <ArrowRight size={15}/></button></> : turnState?.status === 'error' ? <span>답변을 받지 못했어요. 오류 내용을 확인한 뒤 다시 보내 주세요.</span> : null}
+    </div>
+    {job && (!plan || editing) && <div className="suggestions" aria-label="작업 상담 질문">
+      {questions.map(([title, value]) => <button key={title} className={waiting && turnState?.action === title ? 'active-request' : ''} disabled={busy || waiting} onClick={() => send(value, title)}>{waiting && turnState?.action === title && <LoaderCircle className="spinner" size={15} aria-hidden="true"/>}{title}</button>)}
+    </div>}
     {(!plan || editing) && <>
     <form onSubmit={submit}><label className="sr-only" htmlFor="request">요청이나 궁금한 점</label><textarea id="request" maxLength={1000} value={text} onChange={e => saveDraft(e.target.value)} placeholder={job ? '예: 아까 안 된 컴퓨터는 어떻게 해야 해요?' : conversation ? '답변, 질문, 바꾸고 싶은 내용을 자유롭게 적어 주세요' : '예: 내일 파이썬 수업인데 컴퓨터 네 대 좀 준비해 줄래요?'} disabled={busy}/>
       <div className="input-footer"><span>{lab ? '정해진 문장 형식은 없어요.' : '위에서 실습실을 먼저 선택해 주세요.'}</span><button className="primary-button" disabled={busy || !text.trim() || !lab}>{busy ? '처리 중…' : '보내기'}<ArrowRight size={17}/></button></div></form></>}

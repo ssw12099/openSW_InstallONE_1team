@@ -1,0 +1,99 @@
+"""Exercise actual Windows ACLs in a temporary tree, never project or user files."""
+import json
+import base64
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from installone.security import private_directory, protect_tree, windows_identity, windows_owner
+
+
+@unittest.skipUnless(os.name == 'nt', 'Windows DACL verification')
+class FilePermissionsTests(unittest.TestCase):
+    def test_python_and_pc_setup_refuse_untrusted_owners_without_changing_acl(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = private_directory(Path(temporary) / 'private')
+            for directory in (False, True):
+                with self.subTest(directory=directory):
+                    target = root / ('folder' if directory else 'key.txt')
+                    target.mkdir() if directory else target.write_text('test only')
+                    environment = {**os.environ, 'INSTALLONE_ACL_TEST': str(target),
+                                   'INSTALLONE_SETUP_TEST': str(Path(__file__).resolve().parents[1] / 'scripts/prepare_pc.ps1')}
+                    def powershell(code):
+                        result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand',
+                            base64.b64encode(("$ErrorActionPreference='Stop'\n" + code).encode('utf-16le')).decode()],
+                            env=environment, capture_output=True, timeout=20)
+                        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+                        return result.stdout.strip()
+                    before = powershell("""
+$acl = Get-Acl -LiteralPath $env:INSTALLONE_ACL_TEST
+$acl.SetOwner([Security.Principal.SecurityIdentifier]::new('S-1-5-32-545'))
+Set-Acl -LiteralPath $env:INSTALLONE_ACL_TEST -AclObject $acl
+(Get-Acl -LiteralPath $env:INSTALLONE_ACL_TEST).Sddl
+""")
+                    self.assertEqual(windows_owner(target), 'S-1-5-32-545')
+                    with self.assertRaisesRegex(ValueError, '소유자'):
+                        protect_tree(target)
+                    after = powershell("""
+$tokens=$null; $errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText($env:INSTALLONE_SETUP_TEST, [Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
+$fn=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Set-PrivateAcl'},$true))[0]
+. ([scriptblock]::Create($fn.Extent.Text))
+$refused=$false
+try { Set-PrivateAcl $env:INSTALLONE_ACL_TEST } catch { if ($_.Exception.Message -notmatch '소유자') { throw }; $refused=$true }
+if (-not $refused) { throw 'Untrusted owner accepted' }
+$safe = Join-Path (Split-Path -Parent $env:INSTALLONE_ACL_TEST) 'trusted.txt'
+if (-not (Test-Path -LiteralPath $safe)) { [IO.File]::WriteAllText($safe, 'test only') }
+Set-PrivateAcl $safe
+$safeAcl = Get-Acl -LiteralPath $safe
+if (-not $safeAcl.AreAccessRulesProtected) { throw 'Trusted file ACL was not restricted' }
+foreach ($rule in $safeAcl.Access) {
+    if ($rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin @('S-1-5-18','S-1-5-32-544')) { throw 'Unexpected ACL entry' }
+}
+(Get-Acl -LiteralPath $env:INSTALLONE_ACL_TEST).Sddl
+""")
+                    self.assertEqual(after, before)
+                    self.assertEqual(windows_owner(target), 'S-1-5-32-545')
+
+    def test_explicit_broad_access_removed_and_new_files_inherit_private_acl(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = private_directory(Path(temporary) / 'private')
+            existing = root / 'existing.txt'
+            existing.write_text('test only')
+            environment = {**os.environ, 'INSTALLONE_ACL_TEST': str(root)}
+            def powershell(script):
+                result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
+                    "$ErrorActionPreference='Stop'; $root=$env:INSTALLONE_ACL_TEST; " + script],
+                    env=environment, capture_output=True, text=True, encoding='utf-8', timeout=20)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return result.stdout.strip()
+            powershell("""
+                $path=Join-Path $root 'existing.txt'
+                $acl=Get-Acl -LiteralPath $path
+                $rule=[System.Security.AccessControl.FileSystemAccessRule]::new(
+                    [System.Security.Principal.SecurityIdentifier]::new('S-1-5-32-545'), 'Modify', 'Allow')
+                $acl.AddAccessRule($rule)
+                Set-Acl -LiteralPath $path -AclObject $acl
+            """)
+            protect_tree(root)
+            (root / 'new.txt').write_text('inherits private parent')
+            results = json.loads(powershell("""
+                @($root, (Join-Path $root 'existing.txt'), (Join-Path $root 'new.txt')) | ForEach-Object {
+                    $acl=Get-Acl -LiteralPath $_
+                    [pscustomobject]@{
+                        protected=$acl.AreAccessRulesProtected
+                        identities=@($acl.Access | ForEach-Object {
+                            $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value
+                        })
+                    }
+                } | ConvertTo-Json -Depth 4 -Compress
+            """))
+            allowed = {windows_identity(), 'S-1-5-18', 'S-1-5-32-544'}
+            self.assertEqual(len(results), 3)
+            for row in results:
+                self.assertEqual(set(row['identities']), allowed)
+            for path in (root, existing, root / 'new.txt'):
+                self.assertIn(windows_owner(path), allowed)
+            self.assertTrue(results[0]['protected'])
+            self.assertTrue(results[1]['protected'])

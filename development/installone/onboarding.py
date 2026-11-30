@@ -51,22 +51,15 @@ def kit(settings, controller_ip, runner=subprocess.run):
     if controller_ip not in local_addresses():
         raise ValueError('이 관리 PC의 IPv4 주소를 선택하세요. 고정 주소 또는 DHCP 예약이 필요합니다.')
     root = settings.env_path.parent / 'runtime/connections'
-    root.mkdir(parents=True, exist_ok=True)
-    if os.name == 'nt':
-        owner = runner(['whoami', '/user', '/fo', 'csv', '/nh'], capture_output=True, text=True, check=True,
-                               creationflags=subprocess.CREATE_NO_WINDOW)
-        sid = re.search(r'S-1-5-(?:\d+-)*\d+', owner.stdout)
-        if not sid:
-            raise ValueError('로컬 키 폴더 권한을 확인할 수 없습니다.')
-        runner(['icacls', str(root), '/inheritance:r', '/grant:r', '*' + sid[0] + ':(OI)(CI)F', '*S-1-5-18:(OI)(CI)F'],
-               capture_output=True, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
-    else:
-        root.chmod(0o700)
+    from .security import private_directory, protect_tree
+    private_directory(root)
+    protect_tree(root)
     key = root / 'controller_ed25519'
-    if not key.exists():
-        runner(['ssh-keygen', '-t', 'ed25519', '-N', '', '-f', str(key), '-C', 'InstallONE'], stdin=subprocess.DEVNULL,
-               capture_output=True, check=True, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-    public = Path(str(key) + '.pub').read_text(encoding='utf-8').strip()
+    with enrollment_lock(root):
+        if not key.exists():
+            runner(['ssh-keygen', '-t', 'ed25519', '-N', '', '-f', str(key), '-C', 'InstallONE'], stdin=subprocess.DEVNULL,
+                   capture_output=True, check=True, timeout=30, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        public = Path(str(key) + '.pub').read_text(encoding='utf-8').strip()
     Enrollment.public_key(' '.join(public.split()[:2]))
     config = base64.b64encode(json.dumps(dict(controller_ip=controller_ip, public_key=' '.join(public.split()[:2]))).encode()).decode()
     script = "$setup = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + config + "')) | ConvertFrom-Json\n"
@@ -74,8 +67,8 @@ def kit(settings, controller_ip, runner=subprocess.run):
     data = io.BytesIO()
     with zipfile.ZipFile(data, 'w', zipfile.ZIP_DEFLATED) as archive:
         archive.writestr('Prepare-PC.ps1', b'\xef\xbb\xbf' + script.encode())
-        archive.writestr('Start.cmd', '@echo off\r\ncd /d "%~dp0"\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Prepare-PC.ps1"\r\npause\r\n')
-        archive.writestr('먼저 읽어주세요.txt', '승인된 테스트 PC에서 압축을 풀고 Start.cmd를 관리자 권한으로 실행하세요.\n관리 PC에서 실행하지 마세요. 좌석 번호 입력 후 연결 설정 변경에 동의해야 진행합니다.\nPC 옆에 생성된 pc-번호.json을 USB로 회수한 뒤 InstallONE에서 일괄 등록합니다.\n기존 SSH 설정이 있는 PC는 변경하지 않고 중단합니다. VM_TEST.md의 수동 연결을 사용하세요.\n')
+        archive.writestr('Start.cmd', '@echo off\r\ncd /d "%~dp0"\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Prepare-PC.ps1"\r\nif "%errorlevel%"=="2" exit /b 0\r\npause\r\n')
+        archive.writestr('먼저 읽어주세요.txt', '승인된 실습실 PC에서 압축을 풀고 Start.cmd를 관리자 권한으로 실행하세요.\n관리 PC에서 실행하지 마세요. 좌석 번호 입력 후 연결 설정 변경에 동의해야 진행합니다.\nPC 옆에 생성된 pc-번호.json을 USB로 회수한 뒤 InstallONE에서 일괄 등록합니다.\n다른 도구로 만든 기존 SSH 설정은 변경하지 않고 중단합니다. VM_TEST.md의 수동 연결을 사용하세요.\n')
     return data.getvalue()
 
 

@@ -1,9 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseDeviceCsv, parseDeviceFiles } from './api.js';
+import { parseDeviceCsv, parseDeviceFiles, historyOutcome } from './api.js';
 
 const device = { seat: 1, host: '192.168.50.18', device_uuid: '12345678-1234-1234-1234-123456789abc',
   user: 'labadmin', host_key: 'preserved', approved_test_vm: true };
+
+test('history distinguishes completion from partial failure, uncertainty and running work', () => {
+  const job = { state: 'finished', mode: 'ssh', summary: { total: 4, completed: 4, real_success: 3, mock_success: 0, needs_review: 0 } };
+  assert.deepEqual(historyOutcome(job), { group: 'attention', title: '일부 실패', success: 3, review: 0, failed: 1 });
+  assert.equal(historyOutcome({ ...job, summary: { ...job.summary, real_success: 0 } }).title, '실패');
+  assert.deepEqual(historyOutcome({ ...job, summary: { ...job.summary, needs_review: 1 } }),
+    { group: 'attention', title: '확인 필요', success: 3, review: 1, failed: 0 });
+  assert.equal(historyOutcome({ ...job, state: 'running', summary: { ...job.summary, completed: 3 } }).group, 'running');
+  assert.equal(historyOutcome({ ...job, summary: { ...job.summary, real_success: 4 } }).group, 'done');
+  assert.deepEqual(historyOutcome({ ...job, mode: 'mock', summary: { ...job.summary, real_success: 0, mock_success: 4 } }),
+    { group: 'done', title: '완료', success: 4, review: 0, failed: 0 });
+});
 
 test('PC imports accept BOM and files containing one object or an array without dropping fields', () => {
   assert.deepEqual(parseDeviceFiles(['\uFEFF' + JSON.stringify(device), JSON.stringify([device])]), [device, device]);
@@ -26,7 +38,7 @@ test('CSV retains explicit approval and rejects invalid approval text', () => {
   assert.throws(() => parseDeviceCsv('1,uuid,192.168.50.18,22,lab,yes'));
 });
 
-test('direct access needs no session storage and keeps the POST token', async () => {
+test('CSRF token stays in memory; authentication uses the HttpOnly cookie', async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
   globalThis.fetch = async (url, options) => {
@@ -41,4 +53,19 @@ test('direct access needs no session storage and keeps the POST token', async ()
     assert.equal(calls[1][1].headers['X-InstallONE-Token'], 'csrf-fixture');
     assert.ok(calls.every(([, options]) => !('X-InstallONE-Access' in options.headers)));
   } finally { globalThis.fetch = originalFetch; }
+});
+
+test('expired session notifies the login gate and drops the old CSRF token', async () => {
+  const originalFetch = globalThis.fetch, originalWindow = globalThis.window;
+  const events = [];
+  globalThis.window = { dispatchEvent: event => events.push(event.type) };
+  globalThis.fetch = async () => ({ ok:false, status:401, json:async()=>({detail:'로그인 필요'}) });
+  try {
+    const { api } = await import('./api.js?expired-test');
+    await assert.rejects(api('/jobs'), /로그인 필요/);
+    assert.deepEqual(events, ['installone-auth-required']);
+    events.length = 0;
+    await assert.rejects(api('/auth/login', {password:'wrong'}));
+    assert.deepEqual(events, [], 'A failed password must stay on the login form');
+  } finally { globalThis.fetch = originalFetch; globalThis.window = originalWindow; }
 });
