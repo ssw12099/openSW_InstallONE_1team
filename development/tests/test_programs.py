@@ -180,6 +180,20 @@ class OnboardingTests(unittest.TestCase):
                 self.assertIn('if "%errorlevel%"=="2" exit /b 0\r\npause', launcher)
             with self.assertRaises(ValueError): kit(self.settings,'192.168.50.99',runner)
 
+    def test_add_controller_kit_preserves_public_only_configuration(self):
+        runner = Mock(return_value=subprocess.CompletedProcess([], 0, '"a","S-1-5-21-123-456-1001"', ''))
+        with patch('installone.onboarding.local_addresses', return_value=['192.168.50.3']):
+            content = kit(self.settings, '192.168.50.3', runner, mode='add_controller')
+            with zipfile.ZipFile(io.BytesIO(content)) as archive:
+                script = archive.read('Prepare-PC.ps1').decode('utf-8-sig')
+                config = json.loads(base64.b64decode(re.search(r"FromBase64String\('([^']+)'\)", script)[1]))
+                self.assertEqual(config['mode'], 'add_controller')
+                self.assertEqual(config['controller_ip'], '192.168.50.3')
+                self.assertEqual(config['public_key'], public_key())
+                self.assertNotIn('test-private-do-not-export', script)
+            with self.assertRaises(ValueError):
+                kit(self.settings, '192.168.50.3', runner, mode='replace_everything')
+
     @unittest.skipUnless(os.name == 'nt', 'Windows preparation launcher')
     def test_kit_launcher_ignores_inherited_incompatible_powershell_modules(self):
         modules = self.root / 'incompatible-modules' / 'Microsoft.PowerShell.Security'

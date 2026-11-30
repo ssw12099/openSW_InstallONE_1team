@@ -11,12 +11,14 @@ import subprocess
 import tempfile
 import threading
 import zipfile
+from typing import Literal
 from pydantic import Field, field_validator
 from .models import Device, StrictModel
 from .settings import ROOT
 
 
 class SetupInput(StrictModel):
+    mode: Literal['prepare', 'add_controller'] = 'prepare'
     controller_ip: str
 
     @field_validator('controller_ip')
@@ -47,7 +49,9 @@ def local_addresses():
     return sorted({i[4][0] for i in socket.getaddrinfo(socket.gethostname(), None) if i[0] == socket.AF_INET and not i[4][0].startswith('127.')})
 
 
-def kit(settings, controller_ip, runner=subprocess.run):
+def kit(settings, controller_ip, runner=subprocess.run, *, mode='prepare'):
+    request = SetupInput(controller_ip=controller_ip, mode=mode)
+    controller_ip = request.controller_ip
     if controller_ip not in local_addresses():
         raise ValueError('이 관리 PC의 IPv4 주소를 선택하세요. 고정 주소 또는 DHCP 예약이 필요합니다.')
     root = settings.env_path.parent / 'runtime/connections'
@@ -61,7 +65,7 @@ def kit(settings, controller_ip, runner=subprocess.run):
                    capture_output=True, check=True, timeout=30, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         public = Path(str(key) + '.pub').read_text(encoding='utf-8').strip()
     Enrollment.public_key(' '.join(public.split()[:2]))
-    config = base64.b64encode(json.dumps(dict(controller_ip=controller_ip, public_key=' '.join(public.split()[:2]))).encode()).decode()
+    config = base64.b64encode(json.dumps(dict(mode=mode, controller_ip=controller_ip, public_key=' '.join(public.split()[:2]))).encode()).decode()
     script = "$setup = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + config + "')) | ConvertFrom-Json\n"
     script += (ROOT / 'scripts/prepare_pc.ps1').read_text(encoding='utf-8')
     data = io.BytesIO()
@@ -69,7 +73,7 @@ def kit(settings, controller_ip, runner=subprocess.run):
         archive.writestr('Prepare-PC.ps1', b'\xef\xbb\xbf' + script.encode())
         # Rebuild Windows PowerShell's module path even when the kit was launched from pwsh.
         archive.writestr('Start.cmd', '@echo off\r\nsetlocal\r\nset "PSModulePath="\r\ncd /d "%~dp0"\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Prepare-PC.ps1"\r\nif "%errorlevel%"=="2" exit /b 0\r\npause\r\n')
-        archive.writestr('먼저 읽어주세요.txt', '승인된 실습실 PC에서 압축을 풀고 Start.cmd를 관리자 권한으로 실행하세요.\n관리 PC에서 실행하지 마세요. 좌석 번호 입력 후 연결 설정 변경에 동의해야 진행합니다.\nPC 옆에 생성된 pc-번호.json을 USB로 회수한 뒤 InstallONE에서 일괄 등록합니다.\n다른 도구로 만든 기존 SSH 설정은 변경하지 않고 중단합니다. VM_TEST.md의 수동 연결을 사용하세요.\n')
+        archive.writestr('먼저 읽어주세요.txt', '승인된 실습실 PC에서 압축을 풀고 Start.cmd를 관리자 권한으로 실행하세요.\n관리 PC에서 실행하지 마세요. 좌석 번호 입력 후 연결 설정 변경에 동의해야 진행합니다.\nPC 옆에 생성된 pc-번호.json을 USB로 회수한 뒤 InstallONE에서 일괄 등록합니다.\n관리 PC 추가 모드는 기존 InstallONE 준비를 실행한 Windows 계정에서 실행하세요. 기존 관리 PC의 키와 허용 주소는 유지합니다.\n다른 도구로 만든 기존 SSH 설정은 변경하지 않고 중단합니다. VM_TEST.md의 수동 연결을 사용하세요.\n')
     return data.getvalue()
 
 

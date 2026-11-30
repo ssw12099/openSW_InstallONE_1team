@@ -478,6 +478,8 @@ if (Test-InstalledScope $package) { throw 'Unknown package matched a default' }
         output = self.powershell(r"""
 $ErrorActionPreference='Stop'; $tokens=$null; $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('__PATH__', [Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
+$writer=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Write-PrivateFile'},$true)
+. ([scriptblock]::Create($writer.Extent.Text))
 $condition=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.IfStatementAst] -and $node.Extent.Text.StartsWith('if (Get-Service sshd')},$true))[0]
 if (-not $condition.ElseClause) { throw 'Setup capability block missing' }
 function Add-WindowsCapability { [pscustomobject]@{RestartNeeded=$true} }
@@ -486,7 +488,7 @@ function Set-PrivateAcl { }
 function Get-NetFirewallRule { }
 function Disable-NetFirewallRule { }
 function New-NetFirewallRule { }
-$setup=@{controller_ip='192.0.2.1'}; $stamp='__TEMP__/stamp.json'; $folder='__TEMP__/ssh'
+$mode='prepare'; $user='installone'; $setup=@{controller_ip='192.0.2.1'; public_key='fixture'}; $controllers=@($setup); $stamp='__TEMP__/stamp.json'; $folder='__TEMP__/ssh'
 $stopped=$false
 try { & ([scriptblock]::Create(($condition.ElseClause.Statements | ForEach-Object {$_.Extent.Text}) -join [Environment]::NewLine)) }
 catch { if ($_.Exception.Message -notmatch '재부팅') { throw }; $stopped=$true }
@@ -495,3 +497,74 @@ if (-not $stopped) { throw 'Restart requirement was silently discarded' }
 'restart requires review'
 """.replace('__PATH__', quoted).replace('__TEMP__', temporary.replace("'", "''")))
         self.assertIn('restart requires review', output)
+
+    def test_controller_union_keeps_existing_access_and_rejects_conflicts(self):
+        quoted = str(ROOT/'scripts/prepare_pc.ps1').replace("'", "''")
+        key1 = 'ssh-ed25519 ' + base64.b64encode(b'\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20' + b'a'*32).decode()
+        key2 = 'ssh-ed25519 ' + base64.b64encode(b'\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20' + b'b'*32).decode()
+        self.assertIn('controller union passed', self.powershell(r"""
+$ErrorActionPreference='Stop'; $tokens=$null; $errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('__PATH__',[Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
+if ($errors.Count) { throw 'Script parse error' }
+$fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-Controllers'},$true)
+. ([scriptblock]::Create($fn.Extent.Text))
+$legacy=@{controller_ip='192.168.0.2';public_key='__KEY1__';user='installone'}
+$first=@(Get-Controllers $null '192.168.0.2' '__KEY1__' 'installone' 'prepare')
+if ($first.Count -ne 1) { throw 'Initial setup broken' }
+$union=@(Get-Controllers $legacy '192.168.0.3' '__KEY2__' 'installone' 'add_controller')
+if ($union.Count -ne 2 -or $union[0].public_key -cne '__KEY1__' -or $union[0].controller_ip -ne '192.168.0.2') { throw 'Existing controller lost' }
+$saved=@{controllers=$union;user='installone'}
+$again=@(Get-Controllers $saved '192.168.0.3' '__KEY2__' 'installone' 'add_controller')
+if ($again.Count -ne 2) { throw 'Repeated registration duplicated controller' }
+$cases=@(
+    { Get-Controllers $legacy '192.168.0.3' '__KEY2__' 'installone' 'prepare' },
+    { Get-Controllers $null '192.168.0.3' '__KEY2__' 'installone' 'add_controller' },
+    { Get-Controllers $legacy '192.168.0.3' '__KEY2__' 'other' 'add_controller' },
+    { Get-Controllers $legacy '192.168.0.2' '__KEY2__' 'installone' 'add_controller' },
+    { Get-Controllers $legacy '0.0.0.0/0' '__KEY2__' 'installone' 'add_controller' },
+    { Get-Controllers $legacy '192.168.0.3' 'ssh-ed25519 invalid' 'installone' 'add_controller' }
+)
+foreach ($case in $cases) {
+    $rejected=$false; try { & $case | Out-Null } catch { $rejected=$true }
+    if (-not $rejected) { throw 'Invalid controller accepted' }
+}
+'controller union passed'
+""".replace('__PATH__', quoted).replace('__KEY1__', key1).replace('__KEY2__', key2)))
+
+    def test_controller_files_preserve_keys_and_recover_after_firewall_failure(self):
+        quoted = str(ROOT/'scripts/prepare_pc.ps1').replace("'", "''")
+        temporary = self.enterContext(tempfile.TemporaryDirectory())
+        self.assertIn('controller persistence passed', self.powershell(r"""
+$ErrorActionPreference='Stop'; $tokens=$null; $errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('__PATH__',[Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
+foreach ($name in @('Write-PrivateFile','Set-ControllerAccess')) {
+    $fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
+    . ([scriptblock]::Create($fn.Extent.Text))
+}
+function Set-PrivateAcl { }
+function Get-NetFirewallRule { $true }
+function Set-NetFirewallRule {
+    param($Name,$Enabled,$Direction,$Action,$Protocol,$LocalPort,$RemoteAddress,$Profile)
+    if ($script:failFirewall) { throw 'simulated firewall failure' }
+    $script:allowed=@($RemoteAddress)
+}
+function Assert-RestrictedFirewall { param($Controllers) if (@($Controllers).Count -ne $script:allowed.Count) { throw 'Firewall union mismatch' } }
+$folder='__TEMP__'; $stamp=Join-Path $folder 'stamp.json'; $keys=Join-Path $folder 'installone_authorized_keys'
+$first=@(@{controller_ip='192.168.0.2';public_key='old-key'})
+$both=$first+@(@{controller_ip='192.168.0.3';public_key='new-key'})
+Set-ControllerAccess $first 'installone' $folder $stamp
+$script:failFirewall=$true
+$failed=$false;try { Set-ControllerAccess $both 'installone' $folder $stamp } catch { if ($_.Exception.Message -ne 'simulated firewall failure') { throw };$failed=$true }
+if (-not $failed) { throw 'Failure simulation did not run' }
+$script:failFirewall=$false
+Set-ControllerAccess $both 'installone' $folder $stamp
+Set-ControllerAccess $both 'installone' $folder $stamp
+$saved=Get-Content -LiteralPath $stamp -Raw | ConvertFrom-Json
+$actual=@(Get-Content -LiteralPath $keys)
+if ($saved.controllers.Count -ne 2 -or $actual.Count -ne 2 -or $actual[0] -ne 'old-key' -or $actual[1] -ne 'new-key' -or $script:allowed.Count -ne 2) { throw 'Access not preserved' }
+$before=[IO.File]::ReadAllText($stamp)
+Add-Content -LiteralPath $keys -Value 'unregistered-key'
+$rejected=$false;try { Set-ControllerAccess $both 'installone' $folder $stamp } catch { $rejected=$true }
+if (-not $rejected -or [IO.File]::ReadAllText($stamp) -cne $before -or 'unregistered-key' -notin @(Get-Content -LiteralPath $keys)) { throw 'Unknown key was overwritten' }
+'controller persistence passed'
+""".replace('__PATH__', quoted).replace('__TEMP__', temporary.replace("'", "''"))))

@@ -273,7 +273,7 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None, *, 
         if settings.executor != 'ssh':
             raise ValueError('준비 도구는 실제 연결 모드에서만 만들 수 있습니다. 체험 모드는 PC 설정을 만들지 않습니다.')
         try:
-            content = kit(settings, body.controller_ip)
+            content = kit(settings, body.controller_ip, mode=body.mode)
         except (OSError, subprocess.SubprocessError):
             raise ValueError('준비 도구 생성 실패. OpenSSH 클라이언트와 로컬 키 폴더 권한을 확인하세요.') from None
         return Response(content, media_type='application/zip', headers={'Content-Disposition': 'attachment; filename="InstallONE-PC-setup.zip"'})
