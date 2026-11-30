@@ -25,8 +25,11 @@ class DesktopTests(unittest.TestCase):
         root = tk.Tk()
         root.withdraw()
         self.addCleanup(root.destroy)
+        def unexpected_dialog(title, message, **kwargs):
+            self.fail(f'{title}: {message}')
         with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder)
+            # Match settings.ROOT, including expansion of Windows short temp paths.
+            path = Path(folder).resolve()
             network = Mock()
             network.__enter__ = Mock(return_value=network)
             network.__exit__ = Mock()
@@ -34,7 +37,9 @@ class DesktopTests(unittest.TestCase):
             with patch.object(desktop, 'ROOT', path), patch.object(desktop, 'CONFIG', path / 'runtime/launcher.json'), \
                  patch.object(desktop.socket, 'socket', return_value=network), \
                  patch.object(desktop, 'build_server', return_value=(server, 'http://127.0.0.1:8765/')) as build, \
-                 patch.object(desktop.webbrowser, 'open') as browser:
+                 patch.object(desktop.webbrowser, 'open') as browser, \
+                 patch.object(desktop.messagebox, 'showerror', side_effect=unexpected_dialog), \
+                 patch.object(desktop.messagebox, 'showinfo', side_effect=unexpected_dialog):
                 app = desktop.Desktop(root)
                 try:
                     app.start()
@@ -62,7 +67,7 @@ class DesktopTests(unittest.TestCase):
         import desktop
         import json
         with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder)
+            path = Path(folder).resolve()
             config = path / 'launcher.json'
             with patch.object(desktop, 'ROOT', path), patch.object(desktop, 'CONFIG', config):
                 config.write_text(json.dumps({'mode':'ssh','db':'runtime/existing.sqlite3'}), encoding='utf-8')
