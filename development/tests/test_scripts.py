@@ -1,6 +1,7 @@
 """Parse target scripts; execute only extracted completion/cleanup with mocked file commands."""
 import base64
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -158,9 +159,11 @@ foreach ($changed in @('passwordauthentication yes','allowusers installone other
 
     def powershell(self, code):
         code = "$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); $OutputEncoding=[Console]::OutputEncoding\n" + code
+        # A pwsh parent otherwise passes incompatible modules through Python to Windows PowerShell.
         result = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-EncodedCommand',
                                  base64.b64encode(code.encode('utf-16le')).decode()],
                                 capture_output=True, timeout=15,
+                                env={key: value for key, value in os.environ.items() if key.upper() != 'PSMODULEPATH'},
                                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8'))
         self.assertEqual(result.stderr.decode('utf-8'), '')
@@ -246,6 +249,7 @@ Write-Output 'approved'
 '''.replace('__PATH__', path).replace('__ANSWERS__', json.dumps(answers))
                 completed = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-EncodedCommand',
                     base64.b64encode(code.encode('utf-16le')).decode()], capture_output=True, timeout=15,
+                    env={key: value for key, value in os.environ.items() if key.upper() != 'PSMODULEPATH'},
                     creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
                 self.assertEqual(completed.returncode, 2 if cancelled else 0, completed.stderr.decode(errors='replace'))
                 self.assertEqual(completed.stdout.strip(), b'' if cancelled else b'approved')
