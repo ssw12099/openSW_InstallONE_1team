@@ -28,6 +28,7 @@ function Set-StartMenuShortcut($target, $shortcut) {
     Assert-PlainPath $target
     Assert-PlainPath $shortcut
     if (-not (Test-Path -LiteralPath $target -PathType Leaf)) { throw 'Program executable missing.' }
+    $target = (Get-Item -LiteralPath $target).FullName
     $shell = New-Object -ComObject WScript.Shell
     try {
         if (Test-Path -LiteralPath $shortcut) {

@@ -178,7 +178,7 @@ if ($parseErrors.Count) {{ throw 'PowerShell syntax error' }}
 
     def test_start_menu_shortcut_is_idempotent_and_preserves_existing_commands(self):
         path = str(ROOT/'scripts/winget_task.ps1').replace("'", "''")
-        with tempfile.TemporaryDirectory() as folder:
+        with tempfile.TemporaryDirectory(prefix='InstallONE shortcut ') as folder:
             code = r'''
 $ErrorActionPreference='Stop'
 $tokens=$null; $errors=$null
@@ -187,8 +187,15 @@ foreach ($name in @('Assert-PlainPath','Set-StartMenuShortcut')) {
     $fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
     . ([scriptblock]::Create($fn.Extent.Text))
 }
-$target=Join-Path '__TEMP__' 'fixture.exe'
-$shortcut=Join-Path '__TEMP__' 'menu\Program.lnk'
+$directory=(Get-Item -LiteralPath '__TEMP__').FullName
+$fs=New-Object -ComObject Scripting.FileSystemObject
+try { $paths=@($directory, $fs.GetFolder($directory).ShortPath) }
+finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($fs) }
+$case=0
+foreach ($folder in $paths) {
+$case++
+$target=Join-Path $folder 'fixture.exe'
+$shortcut=Join-Path $folder ('menu\Program'+$case+'.lnk')
 [IO.File]::WriteAllText($target, 'not executable')
 Set-StartMenuShortcut $target $shortcut
 $hash=(Get-FileHash -LiteralPath $shortcut).Hash
@@ -196,7 +203,7 @@ Set-StartMenuShortcut $target $shortcut
 if ((Get-FileHash -LiteralPath $shortcut).Hash -ne $hash) { throw 'Rewrote an unchanged shortcut' }
 $shell=New-Object -ComObject WScript.Shell
 $link=$shell.CreateShortcut($shortcut)
-if ($link.TargetPath -ne $target -or $link.WorkingDirectory -ne '__TEMP__') { throw 'Wrong shortcut destination' }
+if ($link.TargetPath -ne (Join-Path $directory 'fixture.exe') -or $link.WorkingDirectory -ne $directory) { throw 'Wrong shortcut destination' }
 $link.Arguments='--unrelated'; $link.Save()
 [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($link)
 [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell)
@@ -207,6 +214,7 @@ if (-not $rejected -or (Get-FileHash -LiteralPath $shortcut).Hash -ne $hash) { t
 $rejected=$false
 try { Set-StartMenuShortcut ($target+'.missing') ($shortcut+'.missing.lnk') } catch { $rejected=$true }
 if (-not $rejected) { throw 'Missing executable accepted' }
+}
 '''.replace('__PATH__', path).replace('__TEMP__', folder.replace("'", "''"))
             self.powershell(code)
 
