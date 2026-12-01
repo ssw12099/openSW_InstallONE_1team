@@ -24,15 +24,6 @@ export function parseDeviceFiles(texts) {
   }
   return records;
 }
-export async function downloadKit(body) {
-  await api('/auth/status');
-  const response = await fetch('/api/setup/kit', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-InstallONE-Token': token }, body: JSON.stringify(body) });
-  checkSession(response, '/setup/kit');
-  if (!response.ok) throw new Error((await response.json()).detail || '다운로드 실패');
-  const url = URL.createObjectURL(await response.blob());
-  const link = document.createElement('a'); link.href = url; link.download = 'InstallONE-PC-setup.zip'; link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
 export async function api(path, body, extraHeaders = {}, retry = true) {
   const response = await fetch(`/api${path}`, {
     method: body === undefined ? 'GET' : 'POST',
@@ -46,9 +37,25 @@ export async function api(path, body, extraHeaders = {}, retry = true) {
     await api('/auth/status');
     return api(path, body, extraHeaders, false);
   }
-  if (!response.ok) throw new Error(data.detail || '요청 처리 실패');
+  if (!response.ok) {
+    const error = new Error(data.detail || '요청 처리 실패');
+    error.status = response.status;
+    throw error;
+  }
   if (data.token) token = data.token;
   return data;
+}
+export async function restoreConversation() {
+  const id = localStorage.getItem('installone-conversation');
+  if (!id) return null;
+  try {
+    return await api('/conversations/' + encodeURIComponent(id));
+  } catch (error) {
+    if (error.status !== 404) throw error;
+    // Switching modes or record files can leave a pointer to a different database.
+    if (localStorage.getItem('installone-conversation') === id) localStorage.removeItem('installone-conversation');
+    return null;
+  }
 }
 const labels = {
   ready: '연결 확인', mock_ready: '체험 PC', queued: '대기', running: '진행 중', checking: '상태 확인 중',

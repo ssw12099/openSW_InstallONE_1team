@@ -7,27 +7,29 @@ from pathlib import Path
 from time import monotonic
 import secrets
 import sqlite3
-import subprocess
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field
 from .executors import MockExecutor, SSHExecutor
 from .models import Device, PackageSearch, PlanRef, ProfileEdit, ProgramInput, ProgramRequest, StrictModel, Turn, profile_data, winget_profile
 from .service import Service
-from .settings import ROOT, Settings
+from .settings import ASSETS, ROOT, Settings
 from .storage import Conflict, Store, dump, now, uid
-from .onboarding import EnrollmentInput, SetupInput, enroll, kit, local_addresses
+from .onboarding import EnrollmentInput, enroll
 from .ai import AIError
 from .security import OperatorAuth, database_lock, private_directory, protect_tree
 
 
 def source_digest():
-    paths = [ROOT / 'server.py', ROOT / 'requirements.txt', ROOT / 'frontend/package-lock.json']
+    manifest = ASSETS / 'build.json'
+    if manifest.exists():
+        return json.loads(manifest.read_text(encoding='utf-8'))['source_sha256']
+    paths = [ASSETS / 'server.py', ASSETS / 'desktop.py', ASSETS / 'pc_setup.py', ASSETS / 'requirements.txt', ASSETS / 'frontend/package-lock.json']
     for folder in ('installone', 'scripts', 'frontend/src'):
-        paths.extend(p for p in (ROOT / folder).rglob('*') if p.is_file() and p.suffix in ('.py', '.ps1', '.jsx', '.css', '.js'))
-    content = b''.join(str(p.relative_to(ROOT)).encode() + p.read_bytes() for p in sorted(paths) if p.exists())
+        paths.extend(p for p in (ASSETS / folder).rglob('*') if p.is_file() and p.suffix in ('.py', '.ps1', '.jsx', '.css', '.js'))
+    content = b''.join(str(p.relative_to(ASSETS)).encode() + p.read_bytes() for p in sorted(paths) if p.exists())
     return hashlib.sha256(content).hexdigest()
 
 
@@ -266,17 +268,8 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None, *, 
 
     @app.get('/api/setup')
     def setup_info():
-        return {'addresses': local_addresses()}
-
-    @app.post('/api/setup/kit')
-    def setup_kit(body: SetupInput):
-        if settings.executor != 'ssh':
-            raise ValueError('준비 도구는 실제 연결 모드에서만 만들 수 있습니다. 체험 모드는 PC 설정을 만들지 않습니다.')
-        try:
-            content = kit(settings, body.controller_ip, mode=body.mode)
-        except (OSError, subprocess.SubprocessError):
-            raise ValueError('준비 도구 생성 실패. OpenSSH 클라이언트와 로컬 키 폴더 권한을 확인하세요.') from None
-        return Response(content, media_type='application/zip', headers={'Content-Disposition': 'attachment; filename="InstallONE-PC-setup.zip"'})
+        executable = (ASSETS / 'pc-setup.zip').is_file() or (ASSETS / 'runtime/pc-setup.zip').is_file()
+        return {'executable': executable}
 
     @app.post('/api/labs/{lab_id}/enroll')
     def enroll_pcs(lab_id: str, body: EnrollmentInput):
@@ -396,7 +389,7 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None, *, 
     def reconcile(job_id: str, device_id: str):
         return service().reconcile(job_id, device_id)
 
-    dist = ROOT / 'frontend/dist'
+    dist = ASSETS / 'frontend/dist'
     if (dist / 'assets').exists():
         app.mount('/assets', StaticFiles(directory=dist / 'assets'), name='assets')
 

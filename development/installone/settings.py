@@ -1,11 +1,14 @@
 """Secrets are read only from the ignored local .env; never returned to the UI."""
 import hashlib
 import json
+import os
 from pathlib import Path
+import sys
 from dotenv import dotenv_values
 from .models import WINGET_MSI_RELEASES
 
-ROOT = Path(__file__).resolve().parents[1]
+ASSETS = Path(__file__).resolve().parents[1]
+ROOT = (Path(os.environ['LOCALAPPDATA']) / 'InstallONE').resolve() if getattr(sys, 'frozen', False) else ASSETS
 GATEWAY = 'https://factchat-cloud.mindlogic.ai/v1/gateway'
 
 
@@ -43,7 +46,7 @@ class Settings:
             raise ValueError('관리자 로컬 SSH 자격 증명 설정 오류') from None
 
     def fingerprint(self, credential_id=None):
-        scripts = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (ROOT / 'scripts').glob('*.ps1')}
+        scripts = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (ASSETS / 'scripts').glob('*.ps1')}
         credentials = self.credentials() if self.executor == 'ssh' else {}
         if credential_id is not None and self.executor == 'ssh':
             credentials = {credential_id: credentials.get(credential_id)}

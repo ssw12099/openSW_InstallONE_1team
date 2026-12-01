@@ -124,6 +124,20 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
   await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1050,deviceScaleFactor:1,mobile:false});
   await click('PC 연결로 이동');
   await wait(`document.querySelector('h1').textContent==='PC 연결'`);
+  await click('연결 준비하기');
+  await wait(`document.body.innerText.includes('EXE에서 연결 준비')`);
+  assert.equal(await evaluate(`Boolean(document.querySelector('.access-keys'))`), false);
+  assert.equal(await evaluate(`[...document.querySelectorAll('button')].some(b=>b.textContent.includes('새 키 만들기') || b.textContent.includes('회수 도구'))`), false);
+  await click('모니터링');
+  await wait(`document.querySelectorAll('.monitoring-card').length===4`);
+  assert.match(await evaluate(`document.querySelector('.monitoring-summary').textContent`), /연결 전/);
+  assert.equal(await evaluate(`document.querySelectorAll('.monitoring-screen img, .monitoring-screen video').length`), 0, 'Placeholder must not imply a live feed');
+  for (const width of [1440, 390, 320]) {
+    await send('Emulation.setDeviceMetricsOverride',{width,height:1050,deviceScaleFactor:1,mobile:width<760});
+    assert.ok(await evaluate('document.documentElement.scrollWidth') <= width, `Monitoring overflow at ${width}px`);
+    await shot(`ui-monitoring-${width}`);
+  }
+  await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1050,deviceScaleFactor:1,mobile:false});
   await click('프로그램 관리'); await wait(`document.querySelector('#program-guide')`);
   await click('프로그램 설치로 이동');
   await wait(`document.querySelector('#request')`);
@@ -462,7 +476,7 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
     await evaluate("window.fetch=window.auditHistoryFetch;document.querySelectorAll('.history-switch button')[0].click();document.querySelector('button[aria-label=\"새로고침\"]').click()");
     await wait("document.querySelectorAll('.history-records button').length<8 && !document.querySelector('.history-pagination')");
     regression.busy_history = { jobs:24, chats:50, page_size:8, filters:true, search:true, partial_failure:true, collapsed_chats:true, widths:[1440,1024,768,390,320] };
-    assert.equal(await evaluate("document.querySelectorAll('nav button').length"),4,'Management stays inside the workspace');
+    assert.equal(await evaluate("document.querySelectorAll('nav button').length"),5,'Monitoring joins navigation; lab management stays inside the workspace');
     await click('PC 연결'); await wait("document.querySelector('input[placeholder=\"예: 공학관 1224호\"]')");
     await fill('input[placeholder="예: 공학관 1224호"]', '공학관 1224호 UI 검사');
     await click('실습실 추가'); await wait("document.querySelector('#manual-connection') && document.body.innerText.includes('공학관 1224호 UI 검사')");

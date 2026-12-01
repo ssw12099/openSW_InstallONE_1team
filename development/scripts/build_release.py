@@ -12,7 +12,7 @@ from installone.security import private_directory
 
 def build_release(root=ROOT):
     root = Path(root)
-    files = [root / name for name in ('server.py', 'desktop.py', 'InstallONE.cmd', 'Prepare.cmd',
+    files = [root / name for name in ('server.py', 'desktop.py', 'pc_setup.py',
              'requirements.txt', 'requirements.lock.txt', '.env.example', 'README.md', 'OPERATIONS.md', 'VM_TEST.md')]
     files += list((root / 'installone').glob('*.py'))
     files += [root / 'scripts' / name for name in ('prepare_pc.ps1', 'python_task.ps1', 'winget_task.ps1')]
@@ -39,4 +39,8 @@ def build_release(root=ROOT):
 
 
 if __name__ == '__main__':
-    print(build_release())
+    if '--source-zip' in sys.argv:
+        print(build_release())
+    else:
+        from scripts.build_exe import build_executables
+        print(build_executables())

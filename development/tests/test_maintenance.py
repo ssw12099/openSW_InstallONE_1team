@@ -125,7 +125,7 @@ class MaintenanceTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) FROM devices').fetchone()[0], 4)
 
     def test_release_allowlist_excludes_runtime_env_dependencies_and_untracked_files(self):
-        for name in ('server.py', 'desktop.py', 'InstallONE.cmd', 'Prepare.cmd', 'requirements.txt',
+        for name in ('server.py', 'desktop.py', 'pc_setup.py', 'requirements.txt',
                      'requirements.lock.txt', '.env.example', 'README.md', 'OPERATIONS.md', 'VM_TEST.md',
                      'installone/__init__.py', 'scripts/prepare_pc.ps1', 'scripts/python_task.ps1',
                      'scripts/winget_task.ps1', 'frontend/package-lock.json', 'frontend/dist/index.html'):

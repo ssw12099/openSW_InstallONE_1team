@@ -19,7 +19,13 @@ export default function OperatorLogin() {
   useEffect(() => {
     for (const key of Object.keys(localStorage)) if (key.startsWith('installone-draft:')) localStorage.removeItem(key);
     let active = true;
-    const refresh = () => api('/auth/status').then(value => { if (active) setStatus(value); })
+    const refresh = () => api('/auth/status').then(value => {
+      if (!active) return;
+      if (!value.configured) {
+        for (const key of Object.keys(localStorage)) if (key.startsWith('installone-')) localStorage.removeItem(key);
+      }
+      setStatus(value);
+    })
       .catch(() => { if (active) setError('서버에 연결하지 못했습니다. 새로고침해 주세요.'); });
     refresh();
     function expired() {

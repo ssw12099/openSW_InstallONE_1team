@@ -121,3 +121,9 @@
 .password-visibility { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .password-visibility input { width: 18px; height: 18px; margin: 0; }
 .password-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 12px; margin-top: 10px; }
+.monitoring-summary { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.monitoring-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 20px; }
+.monitoring-card { min-width: 0; }
+.monitoring-screen { aspect-ratio: 16 / 10; background: #edf1f7; color: #66758b; border-radius: 10px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
+.monitoring-card p { margin: 8px 0 0; }
+@media(max-width:760px) { .topbar nav { overflow-x: auto; justify-content: flex-start; gap: 18px; } .topbar nav button { flex-shrink: 0; } .monitoring-summary { align-items: flex-start; flex-direction: column; } }

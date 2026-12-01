@@ -145,7 +145,7 @@ class ProgramTests(unittest.TestCase):
         self.post('/jobs', ref,409)
 
     def test_mock_onboarding_cannot_create_keys(self):
-        self.post('/setup/kit', {'controller_ip':'192.168.50.2'},400)
+        self.post('/setup/kit', {'controller_ip':'192.168.50.2'},404)
         self.assertFalse((self.root/'runtime/connections').exists())
 
 
@@ -158,6 +158,11 @@ class OnboardingTests(unittest.TestCase):
         self.folder = self.root/'runtime/connections'; self.folder.mkdir(parents=True)
         (self.folder/'controller_ed25519').write_text('test-private-do-not-export')
         (self.folder/'controller_ed25519.pub').write_text(public_key() + ' comment')
+        from kit_fixture import template
+        template(self.root)
+        assets = patch('installone.onboarding.ASSETS', self.root)
+        assets.start()
+        self.addCleanup(assets.stop)
 
     def record(self, **changes):
         return Enrollment(seat=8, device_uuid=str(uuid.uuid4()), host='192.168.50.18', approved_test_vm=True,
@@ -168,16 +173,12 @@ class OnboardingTests(unittest.TestCase):
         with patch('installone.onboarding.local_addresses', return_value=['192.168.50.2']):
             content = kit(self.settings, '192.168.50.2', runner)
             with zipfile.ZipFile(io.BytesIO(content)) as z:
-                encoded_script = z.read('Prepare-PC.ps1')
-                self.assertTrue(encoded_script.startswith(b'\xef\xbb\xbf'))
-                script = encoded_script.decode('utf-8-sig')
-                self.assertNotIn('test-private',script)
-                config = json.loads(base64.b64decode(re.search(r"FromBase64String\('([^']+)'\)",script)[1]))
+                config = json.loads(z.read('setup.json'))
                 self.assertEqual(config['public_key'], public_key())
-                self.assertEqual(config['controller_ip'],'192.168.50.2')
-                self.assertIn('Start.cmd',z.namelist())
-                launcher = z.read('Start.cmd').decode()
-                self.assertIn('if "%errorlevel%"=="2" exit /b 0\r\npause', launcher)
+                self.assertEqual(config['controller_ip'], '192.168.50.2')
+                self.assertIn('InstallONE-PC-Setup.exe', z.namelist())
+                self.assertFalse(any(n.lower().endswith(('.cmd', '.bat')) for n in z.namelist()))
+                self.assertFalse(any(b'test-private' in z.read(n) for n in z.namelist()))
             with self.assertRaises(ValueError): kit(self.settings,'192.168.50.99',runner)
 
     def test_add_controller_kit_preserves_public_only_configuration(self):
@@ -185,12 +186,11 @@ class OnboardingTests(unittest.TestCase):
         with patch('installone.onboarding.local_addresses', return_value=['192.168.50.3']):
             content = kit(self.settings, '192.168.50.3', runner, mode='add_controller')
             with zipfile.ZipFile(io.BytesIO(content)) as archive:
-                script = archive.read('Prepare-PC.ps1').decode('utf-8-sig')
-                config = json.loads(base64.b64decode(re.search(r"FromBase64String\('([^']+)'\)", script)[1]))
+                config = json.loads(archive.read('setup.json'))
                 self.assertEqual(config['mode'], 'add_controller')
                 self.assertEqual(config['controller_ip'], '192.168.50.3')
                 self.assertEqual(config['public_key'], public_key())
-                self.assertNotIn('test-private-do-not-export', script)
+                self.assertNotIn('test-private-do-not-export', json.dumps(config))
             with self.assertRaises(ValueError):
                 kit(self.settings, '192.168.50.3', runner, mode='replace_everything')
 
@@ -206,15 +206,14 @@ class OnboardingTests(unittest.TestCase):
                                 "$ErrorActionPreference='Stop'; Get-Acl -LiteralPath $env:TEMP | Out-Null"],
                                env=environment, capture_output=True, timeout=20)
         self.assertNotEqual(probe.returncode, 0)
-        with patch('installone.onboarding.local_addresses', return_value=['192.168.50.2']):
-            with zipfile.ZipFile(io.BytesIO(kit(self.settings, '192.168.50.2'))) as archive:
-                (self.root / 'Start.cmd').write_bytes(archive.read('Start.cmd'))
-        # Exercise the real launcher with a harmless probe, never the actual PC setup script.
-        (self.root / 'Prepare-PC.ps1').write_text(
-            "$ErrorActionPreference='Stop'\nGet-Acl -LiteralPath $PSScriptRoot | Out-Null\n"
-            "[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'checked.txt'), $PSVersionTable.PSVersion.Major.ToString())\nexit 2\n")
-        result = subprocess.run(['cmd.exe', '/d', '/c', str(self.root / 'Start.cmd')],
-                                env=environment, capture_output=True, timeout=20)
+        # Run the EXE's environment helper against a harmless PowerShell probe.
+        from pc_setup import powershell_environment
+        probe_path = self.root / 'probe.ps1'
+        probe_path.write_text("$ErrorActionPreference='Stop'\nGet-Acl -LiteralPath $PSScriptRoot | Out-Null\n"
+                              "[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'checked.txt'), $PSVersionTable.PSVersion.Major.ToString())\n")
+        with patch.dict(os.environ, environment):
+            result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', str(probe_path)],
+                                    env=powershell_environment(), capture_output=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
         self.assertEqual((self.root / 'checked.txt').read_text(), '5')
 
@@ -235,7 +234,7 @@ class OnboardingTests(unittest.TestCase):
             futures = [pool.submit(download) for _ in range(4)]
             for future in futures:
                 with zipfile.ZipFile(io.BytesIO(future.result())) as archive:
-                    self.assertNotIn(b'test-private', archive.read('Prepare-PC.ps1'))
+                    self.assertNotIn(b'test-private', archive.read('setup.json'))
         runner.assert_called_once()
 
     def test_trusted_enrollment_reuses_saved_credentials_and_strict_host_keys(self):

@@ -11,6 +11,37 @@ from installone.security import private_directory, protect_tree, windows_identit
 
 @unittest.skipUnless(os.name == 'nt', 'Windows DACL verification')
 class FilePermissionsTests(unittest.TestCase):
+    def test_real_start_preserves_source_acl_and_protects_only_private_data(self):
+        from unittest.mock import patch
+        import server
+        from installone.settings import Settings
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            files = [root / 'desktop.py', root / 'node_modules/dependency.js', root / 'runtime/exe-build/artifact.txt']
+            for path in files:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('fixture')
+            env = root / '.env'
+            env.write_text('')
+            record = root / 'runtime/ssh.sqlite3'
+            record.touch()
+            def acl(path):
+                environment = {k: v for k, v in os.environ.items() if k.upper() != 'PSMODULEPATH'}
+                environment['INSTALLONE_ACL_TEST'] = str(path)
+                return subprocess.check_output(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
+                    '(Get-Acl -LiteralPath $env:INSTALLONE_ACL_TEST).Sddl'], env=environment, timeout=15)
+            before = {p: acl(p) for p in [root, *files]}
+            import desktop
+            with patch.object(desktop, 'Settings', return_value=Settings(env_path=env)):
+                desktop.save_ai_settings('fixture-key', 'fixture-model')
+            with patch.object(server, 'ROOT', root), patch.object(server, 'Settings', return_value=Settings('haigpt', 'ssh', env)), \
+                 patch.object(server, 'create_app'):
+                server.build_server(record, 'haigpt', 'ssh')
+            for path in before:
+                self.assertEqual(acl(path), before[path], str(path))
+            for path in (env, record):
+                self.assertIn(b'D:P', acl(path))
+
     def test_python_and_pc_setup_refuse_untrusted_owners_without_changing_acl(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = private_directory(Path(temporary) / 'private')

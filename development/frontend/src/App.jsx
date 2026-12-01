@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Layers, ArrowUpRight, Monitor, Package, Clock3, Plus, RefreshCw } from 'lucide-react';
-import { api } from './api';
+import { api, restoreConversation } from './api';
 import Conversation from './components/Conversation';
 import Seats from './components/Seats';
 import History from './components/History';
@@ -8,6 +8,7 @@ import Admin from './components/Admin';
 import Programs from './components/Programs';
 import Labs from './components/Labs';
 import LabCreate from './components/LabCreate';
+import Monitoring from './components/Monitoring';
 import './App.css';
 
 export default function App({ operatorControls }) {
@@ -22,7 +23,7 @@ export default function App({ operatorControls }) {
   const [selected, setSelected] = useState(localStorage.getItem('installone-history'));
   const [page, setPage] = useState(() => {
     const saved = localStorage.getItem('installone-page');
-    return ['install', 'history', 'pcs', 'programs', 'labs'].includes(saved) ? saved : 'install';
+    return ['install', 'monitoring', 'history', 'pcs', 'programs', 'labs'].includes(saved) ? saved : 'install';
   });
   const [conversations, setConversations] = useState([]);
   useEffect(() => { localStorage.setItem('installone-page', page); }, [page]);
@@ -59,16 +60,17 @@ export default function App({ operatorControls }) {
     }
   }
   useEffect(() => {
+    let current = true;
     async function load() {
       await refresh();
-      const id = localStorage.getItem('installone-conversation');
-      if (id) {
-        const restored = await api(`/conversations/${id}`);
+      const restored = await restoreConversation();
+      if (current && restored) {
         setConversation(restored);
         if (restored.lab_id) { setLab(restored.lab_id); localStorage.setItem('installone-lab', restored.lab_id); }
       }
     }
-    load().catch(err => setError(err.message));
+    load().catch(err => { if (current) setError(err.message); });
+    return () => { current = false; };
   }, [refresh]);
   useEffect(() => {
     if (page !== 'history' || !lab) return;
@@ -151,7 +153,7 @@ export default function App({ operatorControls }) {
         conversation_id: restored?.conversation_id || null, version: restored?.version || 0 }, '결과·원인 설명');
     }
   }
-  const pages = [['install', '프로그램 설치', Plus], ['history', '작업 내역', Clock3], ['pcs', 'PC 연결', Monitor], ['labs', '실습실 관리', Layers], ['programs', '프로그램 관리', Package]];
+  const pages = [['install', '프로그램 설치', Plus], ['monitoring', '모니터링', Monitor], ['history', '작업 내역', Clock3], ['pcs', 'PC 연결', Monitor], ['labs', '실습실 관리', Layers], ['programs', '프로그램 관리', Package]];
   const mock = catalog?.server.executor === 'mock';
   return <div className="app">
     <header className="topbar"><a className="brand" href="#" onClick={e => { e.preventDefault(); setPage('install'); }}><span className="brand-icon"><Layers size={22}/></span>Install<span>ONE</span></a>
@@ -163,7 +165,7 @@ export default function App({ operatorControls }) {
         {aiStatus && <p role="status" className={aiStatus.status === 'connected' ? 'ai-connected' : 'ai-failed'}>{aiStatus.model && `${aiStatus.model} · `}{aiStatus.message}</p>}</div>
       {error && <div className="error-box" role="alert">{error}<button aria-label="오류 닫기" onClick={() => setError('')}>×</button></div>}
       {!catalog ? <div className="panel empty-state">화면을 준비하고 있어요…</div> : <>
-        <div className="page-heading"><div><p className="eyebrow">{page === 'install' ? '실습실 준비, 더 간편하게' : 'INSTALLONE WORKSPACE'}</p><h1>{page === 'install' ? '필요한 프로그램을 한 번에.' : pages.find(p => p[0] === page)[1]}</h1><p>{page === 'install' ? '어디에 무엇을 설치할지만 알려 주세요. 나머지는 InstallONE이 진행합니다.' : page === 'labs' ? '실습실 이름과 등록 PC를 관리하세요.' : page === 'pcs' ? '처음 한 번 연결하면, 다음부터 실습실만 선택하면 됩니다.' : page === 'programs' ? '필요한 프로그램을 추가해 두고 언제든 다시 사용하세요.' : '진행 상황과 채팅 기록을 확인하고, 하던 대화를 이어가세요.'}</p></div>
+        <div className="page-heading"><div><p className="eyebrow">{page === 'install' ? '실습실 준비, 더 간편하게' : 'INSTALLONE WORKSPACE'}</p><h1>{page === 'install' ? '필요한 프로그램을 한 번에.' : pages.find(p => p[0] === page)[1]}</h1><p>{page === 'install' ? '어디에 무엇을 설치할지만 알려 주세요. 나머지는 InstallONE이 진행합니다.' : page === 'monitoring' ? '선택한 실습실의 PC 화면을 한곳에서 확인하세요.' : page === 'labs' ? '실습실 이름과 등록 PC를 관리하세요.' : page === 'pcs' ? '처음 한 번 연결하면, 다음부터 실습실만 선택하면 됩니다.' : page === 'programs' ? '필요한 프로그램을 추가해 두고 언제든 다시 사용하세요.' : '진행 상황과 채팅 기록을 확인하고, 하던 대화를 이어가세요.'}</p></div>
           <button className="icon-button" aria-label="새로고침" disabled={busy} onClick={() => run(refresh)}><RefreshCw size={19}/></button></div>
         {(page !== 'install' || catalog.labs.length > 0) && <div className="workspace-bar"><label htmlFor="lab">실습실<select id="lab" value={lab} disabled={busy} onChange={e => run(() => selectLab(e.target.value))}><option value="">실습실을 선택하세요</option>{catalog.labs.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}{(page === 'history' || archived) && <optgroup label="삭제한 실습실 · 기록 조회">{catalog.archived_labs?.map(l => <option key={l.id} value={l.id}>{l.name} (삭제됨)</option>)}</optgroup>}</select></label>
           <div className="workspace-info"><Monitor size={17}/><strong>{devices.length}대</strong><span>등록됨</span><span className="divider"/><span>{catalog.profiles.length}개 프로그램 사용 가능</span></div>
@@ -175,6 +177,7 @@ export default function App({ operatorControls }) {
           <div className="help-line"><span>새 PC를 연결하시나요?</span><button className="text-button" onClick={() => setPage('pcs')}>처음 한 번만 연결 준비 <ArrowUpRight size={15}/></button></div></div>
           <Seats devices={devices} mock={mock} onManage={() => setPage('pcs')}/></div>}
         {page === 'history' && <History key={lab} archived={archived} conversations={conversations.filter(c => c.lab_id === lab)} onResume={record => run(() => resumeConversation(record))} jobs={labJobs} detail={jobDetail} selected={selected} setSelected={setSelected} busy={busy} run={run} refresh={refresh} onDiscuss={(job, text) => run(() => discussJob(job, text))}/>}
+        {page === 'monitoring' && !archived && <Monitoring devices={devices} onManage={() => setPage('pcs')}/>}
         {page === 'pcs' && lab && !archived && <Admin key={lab} catalog={catalog} lab={lab} devices={devices} busy={busy} run={run} refresh={refreshCatalog} onManageLabs={() => setPage('labs')}/>}
         {page === 'labs' && <Labs onAdd={() => setPage('pcs')} catalog={catalog} busy={busy} run={run} refresh={refreshCatalog} onManage={async id => { await selectLab(id); setPage('pcs'); }} onRemoved={async id => { if (id === lab) await selectLab(''); }}/>}
         {page === 'programs' && <Programs key={lab} catalog={catalog} devices={devices} busy={busy} run={run} refresh={refresh} onPCs={() => setPage('pcs')} onInstall={() => setPage('install')}/>}

@@ -108,8 +108,8 @@ function Get-NetFirewallRule { param($PolicyStore,$Enabled,$Direction,$Action)
     [pscustomobject]@{Name='fixture-rule'}
 }
 function Get-NetFirewallPortFilter { param([Parameter(ValueFromPipeline)]$Rule) process { [pscustomobject]@{Protocol=$script:protocol; LocalPort=$script:ports} } }
-function Get-NetFirewallApplicationFilter { param([Parameter(ValueFromPipeline)]$Rule) process { [pscustomobject]@{Program=$script:program} } }
-function Get-NetFirewallServiceFilter { param([Parameter(ValueFromPipeline)]$Rule) process { [pscustomobject]@{Service='Any'} } }
+function Get-NetFirewallApplicationFilter { param([Parameter(ValueFromPipeline)]$Rule) process { [pscustomobject]@{Program=$script:program;Package=$script:package} } }
+function Get-NetFirewallServiceFilter { param([Parameter(ValueFromPipeline)]$Rule) process { [pscustomobject]@{Service=$script:service} } }
 function Get-NetFirewallAddressFilter { param([Parameter(ValueFromPipeline)]$Rule) process { [pscustomobject]@{RemoteAddress=$script:remote} } }
 $cases=@(
  @('TCP','22','192.168.0.2','Any','True','Block',$true),
@@ -126,14 +126,28 @@ $cases=@(
  @('TCP','22','192.168.0.2','Any','True','Allow',$false)
 )
 foreach ($case in $cases) {
+    $script:package='Any'; $script:service='Any'
     $script:protocol,$script:ports,$script:remote,$script:program,$script:enabled,$script:defaultAction,$expected=$case
     $actual=$true
     try { Assert-RestrictedFirewall '192.168.0.2' } catch { $actual=$false }
     if ($actual -ne $expected) { throw ('Firewall result differs: '+($case -join ',')) }
 }
-'effective firewall cases passed: 12'
+$script:protocol='Any'; $script:ports='Any'; $script:remote='Any'; $script:program='Any'; $script:enabled='True'; $script:defaultAction='Block'
+$packageCases=@(
+ @('S-1-15-2-1310292540-1029022339-4008023048-2190398717-53961996-4257829345-603366646','Any',$true),
+ @('Any','Any',$false), @('','Any',$false), @($null,'Any',$false),
+ @('unknown','Any',$false), @('S-1-15-2-1','Any',$false),
+ @('Any','OtherService',$true), @('Any','sshd',$false)
+)
+foreach ($case in $packageCases) {
+    $script:package,$script:service,$expected=$case
+    $actual=$true
+    try { Assert-RestrictedFirewall '192.168.0.2' } catch { $actual=$false }
+    if ($actual -ne $expected) { throw ('Package firewall result differs: '+($case -join ',')) }
+}
+'effective firewall cases passed: 20'
 """.replace('__PATH__', quoted))
-        self.assertIn('effective firewall cases passed: 12', output)
+        self.assertIn('effective firewall cases passed: 20', output)
 
     def test_sshd_effective_policy_rejects_password_extra_users_and_forwarding(self):
         quoted = str(ROOT/'scripts/prepare_pc.ps1').replace("'", "''")
@@ -568,3 +582,125 @@ $rejected=$false;try { Set-ControllerAccess $both 'installone' $folder $stamp } 
 if (-not $rejected -or [IO.File]::ReadAllText($stamp) -cne $before -or 'unregistered-key' -notin @(Get-Content -LiteralPath $keys)) { throw 'Unknown key was overwritten' }
 'controller persistence passed'
 """.replace('__PATH__', quoted).replace('__TEMP__', temporary.replace("'", "''"))))
+
+    def test_revocation_retry_survives_key_firewall_and_stamp_write_failures(self):
+        quoted = str(ROOT/'scripts/prepare_pc.ps1').replace("'", "''")
+        temporary = self.enterContext(tempfile.TemporaryDirectory())
+        keys = ['ssh-ed25519 ' + base64.b64encode(b'\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20' + byte*32).decode() for byte in (b'a', b'b')]
+        code = r"""
+$ErrorActionPreference='Stop'; $tokens=$null; $errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('__PATH__',[Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
+foreach ($name in @('Get-Controllers','Write-PrivateFile','Set-ControllerAccess','Assert-RestrictedFirewall')) {
+    $fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
+    . ([scriptblock]::Create($fn.Extent.Text))
+}
+$task=@($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.TryStatementAst] })[0]
+$preflight=@($task.Body.Statements | Where-Object { $_.Extent.Text.StartsWith('$controllers =') -or $_.Extent.Text.StartsWith('$before =') -or $_.Extent.Text.StartsWith('Assert-RestrictedFirewall @((@($before.') })
+if ($preflight.Count -ne 3) { throw 'Production preflight not found' }
+function Set-PrivateAcl { }
+function Get-NetFirewallProfile { 1..3 | ForEach-Object { [pscustomobject]@{Enabled='True';DefaultInboundAction='Block'} } }
+function Get-NetFirewallRule { param($Name) if ($Name -or $script:enabled) { [pscustomobject]@{Name='InstallONE-SSH'} } }
+function Get-NetFirewallPortFilter { process { [pscustomobject]@{Protocol='TCP';LocalPort='22'} } }
+function Get-NetFirewallApplicationFilter { process { [pscustomobject]@{Program='Any';Package=''} } }
+function Get-NetFirewallServiceFilter { process { [pscustomobject]@{Service='Any'} } }
+function Get-NetFirewallAddressFilter { process { [pscustomobject]@{RemoteAddress=$script:addresses} } }
+function Set-NetFirewallRule { param($Name,$Enabled,$Direction,$Action,$Protocol,$LocalPort,$RemoteAddress,$Profile)
+    if ($script:failure -eq 'firewall') { throw 'simulated failure' }
+    if ($Name -ne 'InstallONE-SSH') { throw 'Unrelated rule changed' }
+    $script:enabled=([string]$Enabled -eq 'True'); $script:addresses=@($RemoteAddress)
+}
+function New-NetFirewallRule { throw 'Unexpected firewall creation' }
+$script:write=(Get-Command Write-PrivateFile).ScriptBlock
+function Write-PrivateFile { param($Path,$Content,$Folder)
+    if (($script:failure -eq 'authorized' -and $Path -eq $authorized) -or ($script:failure -eq 'stamp' -and $Path -eq $stamp)) { throw 'simulated failure' }
+    & $script:write $Path $Content $Folder
+}
+$folder='__TEMP__'; $stamp=Join-Path $folder 'stamp.json'; $authorized=Join-Path $folder 'installone_authorized_keys'
+$all=@(@{controller_ip='192.168.0.2';public_key='__KEY0__'},@{controller_ip='192.168.0.3';public_key='__KEY1__'})
+$setup=[pscustomobject]@{controller_ip='192.168.0.2';public_key='__KEY0__'}; $mode='revoke_controller'; $user='installone'
+foreach ($count in @(1,2)) {
+    foreach ($phase in @('authorized','firewall','stamp')) {
+        $original=@($all | Select-Object -First $count)
+        $originalState=@{user=$user;controllers=$original} | ConvertTo-Json -Depth 4
+        & $script:write $stamp $originalState $folder
+        & $script:write $authorized ($original.public_key -join "`n") $folder
+        $script:enabled=$true; $script:addresses=@($original.controller_ip); $script:failure=''
+        $saved=Get-Content -Raw -LiteralPath $stamp | ConvertFrom-Json
+        . ([scriptblock]::Create(($preflight | ForEach-Object { $_.Extent.Text }) -join "`n"))
+        $script:failure=$phase; $failed=$false
+        try { Set-ControllerAccess $controllers $user $folder $stamp $setup.public_key }
+        catch { if ($_.Exception.Message -ne 'simulated failure') { throw }; $failed=$true }
+        if (-not $failed -or [IO.File]::ReadAllText($stamp) -cne $originalState) { throw 'Previous stamp lost during failure' }
+        $script:failure=''
+        foreach ($retry in @(1,2)) {
+            $saved=Get-Content -Raw -LiteralPath $stamp | ConvertFrom-Json
+            . ([scriptblock]::Create(($preflight | ForEach-Object { $_.Extent.Text }) -join "`n"))
+            Set-ControllerAccess $controllers $user $folder $stamp $setup.public_key
+        }
+        $saved=Get-Content -Raw -LiteralPath $stamp | ConvertFrom-Json
+        if (@($saved.controllers).Count -ne ($count-1) -or '__KEY0__' -cin @(Get-Content -LiteralPath $authorized)) { throw 'Revocation incomplete' }
+        if ($count -eq 1 -and $script:enabled) { throw 'Last controller still allowed' }
+        if ($count -eq 2 -and (-not $script:enabled -or $script:addresses.Count -ne 1 -or $script:addresses[0] -ne '192.168.0.3')) { throw 'Other controller lost access' }
+    }
+}
+'revocation interruption recovery passed'
+""".replace('__PATH__', quoted).replace('__TEMP__', temporary.replace("'", "''"))
+        for index, key in enumerate(keys):
+            code = code.replace(f'__KEY{index}__', key)
+        self.assertIn('revocation interruption recovery passed', self.powershell(code))
+
+    def test_rotation_and_revocation_preserve_other_controllers_and_retry_safely(self):
+        quoted = str(ROOT/'scripts/prepare_pc.ps1').replace("'", "''")
+        temporary = self.enterContext(tempfile.TemporaryDirectory())
+        keys = ['ssh-ed25519 ' + base64.b64encode(b'\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20' + byte*32).decode() for byte in (b'a', b'b', b'c')]
+        code = r"""
+$ErrorActionPreference='Stop'; $tokens=$null; $errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('__PATH__',[Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
+foreach ($name in @('Get-Controllers','Write-PrivateFile','Set-ControllerAccess')) {
+    $fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
+    . ([scriptblock]::Create($fn.Extent.Text))
+}
+function Set-PrivateAcl { }
+function Get-NetFirewallRule { param($Name,$ErrorAction) if ($Name -ne 'InstallONE-SSH') { throw 'Unrelated rule' }; $true }
+function Set-NetFirewallRule { param($Name,$Enabled,$Direction,$Action,$Protocol,$LocalPort,$RemoteAddress,$Profile)
+    if ($Name -ne 'InstallONE-SSH') { throw 'Unrelated rule changed' }
+    $script:firewallEnabled=$Enabled; $script:addresses=@($RemoteAddress)
+}
+function Assert-RestrictedFirewall { param($Controllers) }
+$folder='__TEMP__'; $stamp=Join-Path $folder 'stamp.json'; $authorized=Join-Path $folder 'installone_authorized_keys'
+$original=@(@{controller_ip='192.168.0.2';public_key='__KEY0__'},@{controller_ip='192.168.0.3';public_key='__KEY2__'})
+Set-ControllerAccess $original 'installone' $folder $stamp
+$saved=Get-Content -Raw -LiteralPath $stamp | ConvertFrom-Json
+$rotated=@(Get-Controllers $saved '192.168.0.2' '__KEY1__' 'installone' 'rotate_controller' '__KEY0__')
+if ($rotated.Count -ne 3) { throw 'Rotation removed existing access' }
+Set-ControllerAccess $rotated 'installone' $folder $stamp
+$saved=Get-Content -Raw -LiteralPath $stamp | ConvertFrom-Json
+$repeated=@(Get-Controllers $saved '192.168.0.2' '__KEY1__' 'installone' 'rotate_controller' '__KEY0__')
+if ($repeated.Count -ne 3) { throw 'Rotation duplicated key' }
+$remaining=@(Get-Controllers $saved '192.168.0.2' '__KEY0__' 'installone' 'revoke_controller')
+Set-ControllerAccess $remaining 'installone' $folder $stamp '__KEY0__'
+if ('__KEY0__' -cin @(Get-Content -LiteralPath $authorized) -or '__KEY2__' -cnotin @(Get-Content -LiteralPath $authorized)) { throw 'Wrong key revoked' }
+$saved=Get-Content -Raw -LiteralPath $stamp | ConvertFrom-Json
+$remaining=@(Get-Controllers $saved '192.168.0.2' '__KEY1__' 'installone' 'revoke_controller')
+Set-ControllerAccess $remaining 'installone' $folder $stamp '__KEY1__'
+if ($script:addresses.Count -ne 1 -or $script:addresses[0] -ne '192.168.0.3') { throw 'Wrong address removed' }
+$saved=Get-Content -Raw -LiteralPath $stamp | ConvertFrom-Json
+$remaining=@(Get-Controllers $saved '192.168.0.3' '__KEY2__' 'installone' 'revoke_controller')
+Set-ControllerAccess $remaining 'installone' $folder $stamp '__KEY2__'
+if ($script:firewallEnabled -ne 'False' -or (Get-Content -Raw -LiteralPath $authorized).Trim()) { throw 'Last key still allowed' }
+$saved=Get-Content -Raw -LiteralPath $stamp | ConvertFrom-Json
+$remaining=@(Get-Controllers $saved '192.168.0.3' '__KEY2__' 'installone' 'revoke_controller')
+if ($remaining.Count) { throw 'Empty state became a legacy controller' }
+Set-ControllerAccess $remaining 'installone' $folder $stamp '__KEY2__'
+$restored=@(Get-Controllers $saved '192.168.0.2' '__KEY1__' 'installone' 'add_controller')
+Set-ControllerAccess $restored 'installone' $folder $stamp
+if ($script:firewallEnabled -ne 'True') { throw 'Explicit re-enrollment failed' }
+Add-Content -LiteralPath $authorized -Value 'unregistered-key'
+$before=[IO.File]::ReadAllText($stamp)
+$rejected=$false;try { Set-ControllerAccess @() 'installone' $folder $stamp '__KEY1__' } catch { $rejected=$true }
+if (-not $rejected -or [IO.File]::ReadAllText($stamp) -cne $before) { throw 'Unrelated key overwritten' }
+'rotation and revocation passed'
+""".replace('__PATH__', quoted).replace('__TEMP__', temporary.replace("'", "''"))
+        for index, key in enumerate(keys):
+            code = code.replace(f'__KEY{index}__', key)
+        self.assertIn('rotation and revocation passed', self.powershell(code))

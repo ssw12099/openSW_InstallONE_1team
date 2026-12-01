@@ -197,6 +197,8 @@ class Service:
                         response.update(status='unsupported', question=result.question or '목록에 없는 프로그램은 추가 요청으로 남길 수 있습니다. 삭제·업데이트는 지원하지 않습니다.')
                     elif not lab:
                         response.update(status='clarify', question='어느 실습실인가요? 실습실을 선택한 뒤 답변해 주세요.')
+                    elif not catalog['seats']:
+                        response.update(status='clarify', question='현재 선택한 실습실에 등록된 PC가 없습니다. PC 연결에서 PC를 먼저 등록한 뒤 다시 요청해 주세요.')
                     elif set(result.seats) - set(catalog['seats']):
                         unknown = sorted(set(result.seats) - set(catalog['seats']))
                         response.update(status='clarify', question=f'{", ".join(map(str, unknown))}번 PC는 이 실습실에 등록되어 있지 않습니다. 좌석을 다시 알려 주세요.')

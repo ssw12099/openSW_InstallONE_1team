@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import socket
 import subprocess
-from .settings import ROOT
+from .settings import ASSETS
 from .models import MOCK_PACKAGES, ProgramInput, WINGET_MSI_RELEASES
 
 
@@ -88,7 +88,7 @@ class SSHExecutor:
         config.update(device_uuid=device['device_uuid'], action=action)
         encoded_config = base64.b64encode(json.dumps(config).encode()).decode()
         script = "$config = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encoded_config + "')) | ConvertFrom-Json\n"
-        script += (ROOT / 'scripts' / ('winget_task.ps1' if is_winget else 'python_task.ps1')).read_text(encoding='utf-8')
+        script += (ASSETS / 'scripts' / ('winget_task.ps1' if is_winget else 'python_task.ps1')).read_text(encoding='utf-8-sig')
         # Windows OpenSSH's default cmd shell limits command length; compress the fixed script.
         compressed = base64.b64encode(gzip.compress(script.encode(), mtime=0)).decode()
         wrapper = "$m=[IO.MemoryStream]::new([Convert]::FromBase64String('" + compressed + "'));$g=[IO.Compression.GzipStream]::new($m,[IO.Compression.CompressionMode]::Decompress);$r=[IO.StreamReader]::new($g);& ([scriptblock]::Create($r.ReadToEnd()))"

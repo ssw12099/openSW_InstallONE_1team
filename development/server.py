@@ -7,18 +7,27 @@ import threading
 import webbrowser
 import uvicorn
 from installone.settings import ROOT, Settings
-from installone.security import OperatorAuth, protect, protect_tree
+from installone.security import OperatorAuth, private_directory, protect, protect_tree
 from installone.web import create_app
 
 
 def build_server(db_path, ai='mock', executor='mock', port=8765):
     db_path = Path(db_path).resolve()
     if not db_path.is_relative_to((ROOT / 'runtime').resolve()):
-        raise ValueError('기록 파일은 development/runtime 안에 있어야 합니다.')
+        raise ValueError(f'기록 파일은 {ROOT / "runtime"} 안에 있어야 합니다.')
     settings = Settings(ai, executor)
     if executor == 'ssh' or ai == 'haigpt':
-        # The executable code and its dependencies are part of the credential trust boundary.
-        protect_tree(ROOT)
+        # Only private data belongs to the runtime ACL boundary, never the source tree.
+        if settings.env_path.exists():
+            protect(settings.env_path)
+        for folder in {ROOT / 'runtime', db_path.parent}:
+            private_directory(folder)
+            for path in folder.iterdir():
+                if path.is_file():
+                    protect(path)
+        for name in ('connections', 'backups'):
+            if (ROOT / 'runtime' / name).exists():
+                protect_tree(ROOT / 'runtime' / name)
         if executor == 'ssh':
             for entry in settings.credentials().values():
                 for field in ('identity_file', 'known_hosts'):

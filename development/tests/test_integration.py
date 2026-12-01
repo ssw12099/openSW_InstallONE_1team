@@ -81,6 +81,25 @@ class APITests(unittest.TestCase):
             time.sleep(.01)
         self.fail('background job timed out')
 
+    def test_empty_lab_reports_missing_registration_and_preserves_install_request(self):
+        with self.service.store.connect(write=True) as db:
+            db.execute('DELETE FROM devices')
+        profile = next(p for p in self.catalog['profiles'] if p['name'] == 'Visual Studio Code')
+        for seats in ([], [1]):
+            with self.subTest(seats=seats), patch.object(self.service.interpreter, 'interpret', return_value={
+                'status': 'ready', 'seats': seats, 'all_seats': not seats, 'profile': profile['id'],
+                'version': '', 'scope': '', 'question': '', 'unsupported': [],
+            }):
+                response = self.plan('전체 PC에 Visual Studio Code 설치해 줘')
+                self.assertEqual(response['status'], 'clarify')
+                self.assertIn('등록된 PC가 없습니다', response['question'])
+                self.assertIn('PC 연결', response['question'])
+                self.assertEqual(response['profile'], profile['id'])
+                self.assertEqual(response['all_seats'], not seats)
+                self.assertNotIn('plan_id', response)
+        with self.service.store.connect() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM plans').fetchone()[0], 0)
+
     def test_lab_rename_and_removal_preserve_history_but_revoke_pending_install(self):
         finished = self.plan('1번 Python 설치')
         job = self.execute(finished)

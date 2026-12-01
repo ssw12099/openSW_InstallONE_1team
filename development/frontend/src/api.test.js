@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseDeviceCsv, parseDeviceFiles, historyOutcome } from './api.js';
+import { parseDeviceCsv, parseDeviceFiles, historyOutcome, restoreConversation } from './api.js';
 
 const device = { seat: 1, host: '192.168.50.18', device_uuid: '12345678-1234-1234-1234-123456789abc',
   user: 'labadmin', host_key: 'preserved', approved_test_vm: true };
@@ -95,4 +95,58 @@ test('server restart refreshes CSRF once, never retries an ambiguous or denied r
     await assert.rejects(api('/jobs', {}), /unknown result/);
     assert.equal(calls.length, 5);
   } finally { globalThis.fetch = originalFetch; }
+});
+
+test('startup restores existing conversations and drops only missing database pointers', async () => {
+  const originalFetch = globalThis.fetch, originalStorage = globalThis.localStorage;
+  const stored = new Map([['installone-conversation', 'previous-db-chat'], ['installone-lab', 'demo']]);
+  globalThis.localStorage = { getItem: key => stored.get(key), removeItem: key => stored.delete(key) };
+  const calls = [];
+  const conversation = { conversation_id: 'previous-db-chat', lab_id: 'demo', messages: [{ content: 'saved chat' }] };
+  let status = 200;
+  globalThis.fetch = async (url, options) => {
+    calls.push([url, options.method]);
+    return { ok: status === 200, status, json: async () => status === 200 ? conversation : { detail: '요청한 항목이 없습니다.' } };
+  };
+  try {
+    assert.deepEqual(await restoreConversation(), conversation);
+    assert.equal(stored.get('installone-conversation'), conversation.conversation_id);
+    status = 404; // Same origin, different mode/record file after restarting the server.
+    assert.equal(await restoreConversation(), null);
+    assert.equal(stored.has('installone-conversation'), false);
+    assert.equal(stored.get('installone-lab'), 'demo');
+    assert.equal(await restoreConversation(), null);
+    assert.deepEqual(calls, Array(2).fill(['/api/conversations/previous-db-chat', 'GET']));
+  } finally { globalThis.fetch = originalFetch; globalThis.localStorage = originalStorage; }
+});
+
+test('startup retains the conversation on auth, server and network failures', async () => {
+  const originalFetch = globalThis.fetch, originalStorage = globalThis.localStorage, originalWindow = globalThis.window;
+  const stored = new Map([['installone-conversation', 'saved-chat']]);
+  globalThis.localStorage = { getItem: key => stored.get(key), removeItem: key => stored.delete(key) };
+  globalThis.window = { dispatchEvent: () => {} };
+  try {
+    for (const status of [401, 403, 500]) {
+      globalThis.fetch = async () => ({ ok: false, status, json: async () => ({ detail: 'real failure' }) });
+      await assert.rejects(restoreConversation(), error => error.status === status && error.message === 'real failure');
+      assert.equal(stored.get('installone-conversation'), 'saved-chat');
+    }
+    globalThis.fetch = async () => { throw new TypeError('network failure'); };
+    await assert.rejects(restoreConversation(), /network failure/);
+    assert.equal(stored.get('installone-conversation'), 'saved-chat');
+  } finally { globalThis.fetch = originalFetch; globalThis.localStorage = originalStorage; globalThis.window = originalWindow; }
+});
+
+test('a delayed missing conversation response does not clear a newer conversation', async () => {
+  const originalFetch = globalThis.fetch, originalStorage = globalThis.localStorage;
+  const stored = new Map([['installone-conversation', 'old-chat']]);
+  globalThis.localStorage = { getItem: key => stored.get(key), removeItem: key => stored.delete(key) };
+  globalThis.fetch = async () => {
+    stored.set('installone-conversation', 'new-chat');
+    return { ok: false, status: 404, json: async () => ({ detail: 'not found' }) };
+  };
+  try {
+    assert.equal(await restoreConversation(), null);
+    assert.equal(stored.get('installone-conversation'), 'new-chat');
+  } finally { globalThis.fetch = originalFetch; globalThis.localStorage = originalStorage; }
 });
