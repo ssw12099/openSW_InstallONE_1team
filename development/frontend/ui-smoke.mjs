@@ -128,6 +128,48 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
   await wait(`document.body.innerText.includes('EXE에서 연결 준비')`);
   assert.equal(await evaluate(`Boolean(document.querySelector('.access-keys'))`), false);
   assert.equal(await evaluate(`[...document.querySelectorAll('button')].some(b=>b.textContent.includes('새 키 만들기') || b.textContent.includes('회수 도구'))`), false);
+  // Browser-only enrollment fixtures: the server remains mock and no target PC is contacted.
+  await evaluate(`window.enrollmentFetch=window.fetch; window.enrollmentCalls=0;
+    window.fetch=async(url,options)=>{
+      if(String(url).endsWith('/enroll')) { window.enrollmentCalls++; return new Promise(resolve=>window.finishEnrollment=resolve); }
+      const response=await window.enrollmentFetch(url,options);
+      if(String(url).endsWith('/api/catalog')) {
+        if(window.failEnrollmentRefresh) return new Response(JSON.stringify({detail:'목록 갱신 실패'}),{status:500});
+        const data=await response.json(); data.server.executor='ssh'; return new Response(JSON.stringify(data));
+      }
+      return response;
+    };
+    document.querySelector('button[aria-label="새로고침"]').click();`);
+  await wait(`!document.querySelector('input[type=file][accept=".json"]').disabled`);
+  const upload = async text => {
+    await evaluate(`(()=>{const files=new DataTransfer(); files.items.add(new File([${JSON.stringify(text)}],'pc-test.json',{type:'application/json'}));
+      const input=document.querySelector('input[type=file][accept=".json"]'); input.files=files.files; input.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  };
+  await upload('{invalid json');
+  await wait(`document.querySelector('#registration-result[role=alert]')===document.activeElement`);
+  for (const failRefresh of [false, true]) {
+    await upload(JSON.stringify({seat:1,host:'192.168.0.16'}));
+    await wait(`document.querySelector('.import-preview input')`);
+    await evaluate(`document.querySelector('.import-preview input').click(); document.querySelector('.import-preview button').scrollIntoView({block:'center'});`);
+    await click('선택한 실습실에 1대 등록');
+    await wait(`document.querySelector('.import-preview button')?.textContent==='등록 중…'`);
+    assert.equal(await evaluate(`document.querySelector('.import-preview button').disabled`),true);
+    if (!failRefresh) {
+      await evaluate(`window.finishEnrollment(new Response(JSON.stringify({detail:'등록 파일의 관리 PC 키가 이 관리 PC에 없습니다.'}),{status:400}))`);
+      await wait(`document.querySelector('#registration-result[role=alert]')===document.activeElement`);
+      await wait(`(()=>{const r=document.querySelector('#registration-result').getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight})()`);
+      assert.match(await evaluate(`document.querySelector('#registration-result').textContent`),/관리 PC 키/);
+      assert.equal(await evaluate(`document.querySelector('.import-preview input').checked`),true,'Failed registration must allow retry');
+      await shot('ui-registration-error');
+      await click('선택한 실습실에 1대 등록');
+      await wait(`document.querySelector('.import-preview button')?.textContent==='등록 중…'`);
+    }
+    await evaluate(`window.failEnrollmentRefresh=${failRefresh}; window.finishEnrollment(new Response('{}'))`);
+    await wait(`!document.querySelector('.import-preview') && document.querySelector('#registration-result')===document.activeElement && document.querySelector('#registration-result').textContent.includes(${JSON.stringify(failRefresh ? '등록은 완료했지만' : '결과를 반영했습니다')})`);
+  }
+  assert.equal(await evaluate('window.enrollmentCalls'),3,'One failure, one retry and one saved registration with refresh failure');
+  await evaluate(`window.fetch=window.enrollmentFetch; delete window.enrollmentFetch; document.querySelector('button[aria-label="새로고침"]').click()`);
+  await wait(`document.querySelector('input[type=file][accept=".json"]').disabled`);
   await click('모니터링');
   await wait(`document.querySelectorAll('.monitoring-card').length===4`);
   assert.match(await evaluate(`document.querySelector('.monitoring-summary').textContent`), /연결 전/);

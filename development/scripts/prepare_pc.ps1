@@ -17,7 +17,7 @@ function Assert-RestrictedFirewall([string[]]$Controllers) {
     if ($profiles.Count -ne 3 -or @($profiles | Where-Object { $_.Enabled -ne 'True' -or $_.DefaultInboundAction -ne 'Block' }).Count) {
         throw '적용 중인 모든 방화벽 프로필이 켜져 있고 기본 인바운드 차단이어야 합니다. 관리자에게 정책 확인을 요청하세요.'
     }
-    foreach ($rule in @(Get-NetFirewallRule -PolicyStore ActiveStore -Enabled True -Direction Inbound -Action Allow)) {
+    foreach ($rule in @(Get-NetFirewallRule -PolicyStore ActiveStore -TracePolicyStore -Enabled True -Direction Inbound -Action Allow)) {
         $port = $rule | Get-NetFirewallPortFilter
         if ([string]$port.Protocol -notin @('TCP','6','Any','256')) { continue }
         $includesSsh = $false
@@ -27,6 +27,18 @@ function Assert-RestrictedFirewall([string[]]$Controllers) {
         if (-not $includesSsh) { continue }
         $application = $rule | Get-NetFirewallApplicationFilter
         if ([string]$application.Package -match '^S-1-15-2-\d+(-\d+)+$') { continue }
+        # NetSecurity can omit the package-family condition; resolve only this exact local rule.
+        if ([string]$application.Package -in @('','Any') -and $rule.PolicyStoreSourceType -eq 'Local' -and $rule.PolicyStoreSource -eq 'PersistentStore') {
+            $registry = $null; $stored = $null
+            try {
+                $registry = Get-Item -LiteralPath 'Registry::HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules' -ErrorAction Stop
+                $stored = $registry.GetValue([string]$rule.Name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            } catch { $stored = $null } finally { if ($registry) { $registry.Dispose() } }
+            if ($stored -is [string] -and $stored -cmatch '^v2\.\d+\|' -and $stored.EndsWith('|') -and $stored -notmatch '\|\|') {
+                $families = @($stored -split '\|' | Where-Object { $_ -cmatch '^PFN=' })
+                if ($families.Count -eq 1 -and $families[0] -match '^PFN=[a-z0-9.-]{3,50}_[0-9a-hjkmnp-tv-z]{13}\z') { continue }
+            }
+        }
         $program = [Environment]::ExpandEnvironmentVariables([string]$application.Program)
         $service = [string]($rule | Get-NetFirewallServiceFilter).Service
         if ($program -ne 'Any' -and $program -ine (Join-Path $env:WINDIR 'System32\OpenSSH\sshd.exe')) { continue }
@@ -79,8 +91,10 @@ function Get-Controllers($Saved, [string]$Controller, [string]$PublicKey, [strin
     }
     $matching = @($controllers | Where-Object { $_.controller_ip -eq $Controller -and $_.public_key -ceq $PublicKey })
     if (-not $matching.Count) {
-        if ($Saved -and $Mode -notin @('add_controller','rotate_controller')) { throw '다른 관리 PC입니다. PC 연결에서 관리 PC 추가 도구를 받아 실행하세요.' }
-        if ($Mode -ne 'rotate_controller' -and @($controllers | Where-Object { $_.controller_ip -eq $Controller }).Count) { throw '이 주소는 다른 관리 PC 키로 등록되어 있습니다. 주소 충돌을 먼저 확인하세요.' }
+        if ($Mode -ne 'rotate_controller' -and @($controllers | Where-Object { $_.controller_ip -eq $Controller }).Count) {
+            throw '관리 PC 주소는 같지만 연결키가 다릅니다. 같은 관리 PC라면 InstallONE 실행 창의 연결 준비·접근키에서 기존 키로 ZIP을 다시 저장하세요. 새 키로 바꾸려면 키 교체를 선택하세요. 별도 관리 PC라면 주소 충돌을 먼저 확인하세요.'
+        }
+        if ($Saved -and $Mode -notin @('add_controller','rotate_controller')) { throw '이 대상 PC에 등록되지 않은 관리 PC 주소·키입니다. InstallONE 실행 창의 연결 준비·접근키에서 기존 PC에 관리 PC 추가를 선택해 ZIP을 다시 저장하세요.' }
         $controllers += @{controller_ip=$Controller; public_key=$PublicKey}
     }
     # Persist only connection fields; no kit options or private material belong in the stamp.

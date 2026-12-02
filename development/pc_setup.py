@@ -59,9 +59,13 @@ class Preparation:
         self.seat = tk.StringVar(value='1')
         self.folder = tk.StringVar(value=str(folder))
         root.title('InstallONE 대상 PC 준비')
-        root.geometry('720x580')
-        root.minsize(620, 520)
-        ttk.Style(root).configure('.', font=('맑은 고딕', 10))
+        root.geometry('780x640')
+        root.minsize(700, 560)
+        style = ttk.Style(root)
+        style.configure('.', font=('맑은 고딕', 10))
+        style.configure('SetupResult.TLabel', font=('맑은 고딕', 12, 'bold'))
+        style.configure('SetupError.TLabel', foreground='#b42318', font=('맑은 고딕', 12, 'bold'))
+        style.configure('SetupDone.TLabel', foreground='#167443', font=('맑은 고딕', 12, 'bold'))
         frame = ttk.Frame(root, padding=22)
         frame.pack(fill='both', expand=True)
         ttk.Label(frame, text='대상 PC 연결 준비', font=('맑은 고딕', 19, 'bold')).pack(anchor='w')
@@ -82,8 +86,23 @@ class Preparation:
         self.start.pack(anchor='w', pady=12)
         self.progress = ttk.Progressbar(frame, mode='indeterminate')
         self.progress.pack(fill='x')
-        self.log = tk.Text(frame, height=13, wrap='word', state='disabled')
-        self.log.pack(fill='both', expand=True, pady=(10, 0))
+        self.result = tk.StringVar(value='준비 전')
+        self.detail = tk.StringVar()
+        self.result_label = ttk.Label(frame, textvariable=self.result, style='SetupResult.TLabel')
+        self.result_label.pack(anchor='w', pady=(12, 4))
+        self.detail_label = ttk.Label(frame, textvariable=self.detail, wraplength=720)
+        self.detail_label.pack(fill='x', pady=(0, 8))
+        ttk.Label(frame, text='진행 기록').pack(anchor='w', pady=(0, 4))
+        log_frame = ttk.Frame(frame)
+        log_frame.pack(fill='both', expand=True)
+        self.log = tk.Text(log_frame, height=7, wrap='word', state='disabled', font=('맑은 고딕', 10),
+                           padx=12, pady=10, spacing1=3, spacing3=4, relief='solid', borderwidth=1)
+        scroll = ttk.Scrollbar(log_frame, command=self.log.yview)
+        self.log.configure(yscrollcommand=scroll.set)
+        self.log.tag_configure('error', foreground='#b42318')
+        scroll.pack(side='right', fill='y')
+        self.log.pack(side='left', fill='both', expand=True)
+        frame.bind('<Configure>', lambda event: self.detail_label.configure(wraplength=max(200, event.width - 44)))
         root.protocol('WM_DELETE_WINDOW', self.close)
         root.after(150, self.poll)
 
@@ -106,6 +125,12 @@ class Preparation:
         if not messagebox.askyesno('PC 설정 변경 승인', f'{seat}번 PC의 {action}.\n관리 PC: {self.config["controller_ip"]}\n학교 또는 VM 관리자의 승인을 받았고 표시된 공개키가 맞는지 확인했나요?\n진행 중에는 창을 닫을 수 없습니다.', parent=self.root):
             return
         self.running = True
+        self.result.set('연결 준비 중…')
+        self.detail.set('완료될 때까지 창을 닫지 마세요.')
+        self.result_label.configure(style='SetupResult.TLabel')
+        self.log.configure(state='normal')
+        self.log.delete('1.0', 'end')
+        self.log.configure(state='disabled')
         for widget in (self.number, self.select, self.start):
             widget.configure(state='disabled')
         self.progress.start()
@@ -122,11 +147,14 @@ class Preparation:
                     with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                           text=True, encoding='utf-8', errors='replace', env=environment,
                                           creationflags=subprocess.CREATE_NO_WINDOW) as process:
+                        failure = ''
                         for line in process.stdout:
+                            if line.startswith('준비를 마치지 못했습니다: '):
+                                failure = line.removeprefix('준비를 마치지 못했습니다: ').strip()
                             self.messages.put(('line', line))
                         code = process.wait()
                     if code:
-                        raise ValueError('준비가 완료되지 않았습니다. 위 결과를 확인하세요. 이미 변경한 Windows 설정은 자동 복원되지 않습니다.')
+                        raise ValueError(failure or '준비 도구가 중단되었습니다. 아래 진행 기록에서 원인을 확인하세요. 이미 변경한 Windows 설정은 자동 복원되지 않습니다.')
                     record = output / f'pc-{seat}.json'
                     Enrollment.model_validate_json(record.read_text(encoding='utf-8-sig'))
                     self.messages.put(('done', f'준비 완료: {record}\n이 파일을 관리 PC의 PC 연결 화면에서 등록하세요.'))
@@ -137,17 +165,19 @@ class Preparation:
     def poll(self):
         while not self.messages.empty():
             kind, message = self.messages.get_nowait()
-            self.log.configure(state='normal')
-            self.log.insert('end', message + ('\n' if not message.endswith('\n') else ''))
-            self.log.see('end')
-            self.log.configure(state='disabled')
+            if kind == 'line':
+                self.log.configure(state='normal')
+                self.log.insert('end', message.rstrip() + '\n', 'error' if message.startswith('준비를 마치지 못했습니다: ') else '')
+                self.log.see('end')
+                self.log.configure(state='disabled')
             if kind in ('done', 'error'):
                 self.running = False
                 self.progress.stop()
                 for widget in (self.number, self.select, self.start):
                     widget.configure(state='normal')
-                if kind == 'error':
-                    messagebox.showerror('준비 미완료', message, parent=self.root)
+                self.result.set('준비 완료' if kind == 'done' else '준비가 중단되었습니다')
+                self.detail.set(message)
+                self.result_label.configure(style='SetupDone.TLabel' if kind == 'done' else 'SetupError.TLabel')
         self.root.after(150, self.poll)
 
     def close(self):

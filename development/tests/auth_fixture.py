@@ -11,6 +11,8 @@ def login(client):
             auth.configure(PASSWORD)
             _record = auth.path.read_text(encoding='utf-8')
         else:
+            from installone.security import private_directory
+            private_directory(auth.path.parent)
             auth.path.write_text(_record, encoding='utf-8')
     status = client.get('/api/auth/status')
     assert status.status_code == 200

@@ -1,4 +1,72 @@
 {
+  "latest_validation": {
+    "handoff_date_kst": "2026-12-02",
+    "branch": "integration/fr01",
+    "base_commit": "c9888d744409cef3f0bf248ed8bbd724fda777d1",
+    "source_sha256": "cb1026f0a63b7deeb6ba99a1ccb439f0e36f8685311b05dde7e3240627470f60",
+    "offline_tests_passed": 206,
+    "frontend_unit_tests_passed": 23,
+    "lint_passed": true,
+    "production_build_passed": true,
+    "pip_check_passed": true,
+    "ui_smoke_passed": true,
+    "ui_validation_source_sha256": "cb1026f0a63b7deeb6ba99a1ccb439f0e36f8685311b05dde7e3240627470f60",
+    "firewall_condition_cases_passed": 34,
+    "temporary_servers_stopped": true,
+    "owned_browser_processes_stopped": true,
+    "ui_signed_in_account_count": 0,
+    "checked_behaviors": [
+      "First real launch: connection preparation, then HAI-GPT settings, then explicit server start; cancellation does not start a server",
+      "Mock and real operator passwords, setup links, durable sessions and resets are separated",
+      "Registration parsing errors, pending state, duplicate-click prevention, retry, success and refresh failure appear beside the action with focus",
+      "PC preparation preserves the actual failure reason and uses a readable log; retry clears old output",
+      "Multiple controller keys require explicit selection; existing controller/IP conflicts still reject unsafe replacement",
+      "Local firewall PFN fallback uses an exact rule ID and traced local source; missing or malformed conditions cannot bypass broad SSH checks"
+    ],
+    "exe": {
+      "manager_self_check": true,
+      "target_self_check": true,
+      "http_login": true,
+      "developer_tools_removed_from_path": true,
+      "fresh_frontend_matches_bundle": true,
+      "archive": "InstallONE-Windows-cb1026f0a63b.zip",
+      "archive_sha256": "37a670ad3035557fbf78f980da1052f731afe65aa27a4285230e174a188078aa",
+      "source_sha256": "cb1026f0a63b7deeb6ba99a1ccb439f0e36f8685311b05dde7e3240627470f60",
+      "contains_private_data": false
+    },
+    "python_packages_audited": 17,
+    "python_dependency_vulnerabilities": 0,
+    "npm_dependency_vulnerabilities": 0,
+    "secret_scan": {
+      "candidate_files": 100,
+      "history_blobs": 566,
+      "matches": [],
+      "scope": "Private-key blocks and selected API/GitHub/AWS token patterns; includes DOCX XML"
+    },
+    "reset": {
+      "backups_created": false,
+      "accounts_settings_records_ssh_keys_cleared": true,
+      "validation_used_isolated_data": true,
+      "fresh_key_demo": true
+    },
+    "current_live_ai_verified": false,
+    "current_real_vm_install_verified": false,
+    "ci_executed_for_this_revision": false,
+    "ci_note": "Local verification complete. GitHub Actions for the pushed commit must be checked separately.",
+    "push_verdict": "READY AFTER LOCAL VERIFICATION; authorized by user",
+    "deployment_verdict": "READY FOR VM DEMONSTRATION, not validated for school rollout",
+    "not_verified": [
+      "Full preparation and subsequent installation on VM1 using the new PFN-aware EXE",
+      "Actual school PCs, school network policy, and student-account application execution",
+      "Paid HAI-GPT calls for this revision; offline HTTP fixtures only",
+      "Fresh dependency installation and minimum Python 3.11/Node 22.13 environment locally; covered by configured CI matrix when it completes",
+      "Long-duration operation and power loss during multi-file state changes",
+      "Every possible unlabeled or obfuscated secret; scan is limited to the recorded patterns"
+    ],
+    "evidence_directory": "runtime/prepush-20261202 (ignored local evidence)",
+    "previous_verification_history": "CONTEXT.md and VM_TEST.md"
+  },
+  "historical_snapshot_note": "The remaining fields record earlier revisions. Current counts and limits are in latest_validation. Previous ignored local test artifacts were removed at user request.",
   "handoff_date_kst": "2026-11-30",
   "branch": "integration/fr01",
   "source_sha256": "b6d80066343153c3c2aba9e625f617b3f919d9d61ff8682847d71ce0f26bea07",

@@ -36,18 +36,19 @@ def key_status(info, device, key):
 class AccessKeyWindow(tk.Toplevel):
     def __init__(self, parent, settings, db_path, *, first_setup=False):
         super().__init__(parent)
+        self.completed = False
         self.settings, self.db_path = settings, Path(db_path)
         self.info = {'keys': [], 'reports': {}, 'assignments': {}, 'revocations': {}}
-        self.title('InstallONE 연결 준비 · 접근키 관리')
+        self.title('1/2 · 연결 준비' if first_setup else 'InstallONE 연결 준비 · 접근키 관리')
         self.geometry('920x730')
         self.minsize(820, 700)
         self.transient(parent)
         self.grab_set()
         frame = ttk.Frame(self, padding=20)
         frame.pack(fill='both', expand=True)
-        ttk.Label(frame, text='연결 준비 · 접근키 관리', font=('맑은 고딕', 17, 'bold')).pack(anchor='w')
+        ttk.Label(frame, text='1/2 · 연결 준비' if first_setup else '연결 준비 · 접근키 관리', font=('맑은 고딕', 17, 'bold')).pack(anchor='w')
         ttk.Label(frame, text='키는 이 Windows 관리 계정에서 관리합니다. 개인키는 이 PC에만 보관하며 내보내지 않습니다.\n'
-                  '준비 ZIP에는 공개키만 포함됩니다. 서버가 켜져 있어도 이 창을 사용할 수 있습니다.', wraplength=850).pack(anchor='w', pady=8)
+                  '준비 ZIP에는 공개키만 포함됩니다.', wraplength=850).pack(anchor='w', pady=8)
         self.key_id, self.previous, self.address = tk.StringVar(), tk.StringVar(), tk.StringVar()
         self.purpose = tk.StringVar(value=next(iter(PURPOSES)))
         self.fingerprint, self.notice = tk.StringVar(), tk.StringVar()
@@ -95,11 +96,16 @@ class AccessKeyWindow(tk.Toplevel):
         scroll.pack(side='right', fill='y')
         self.table.pack(fill='both', expand=True)
         ttk.Label(frame, textvariable=self.notice, wraplength=850).pack(anchor='w', pady=4)
-        ttk.Label(frame, text=('준비를 마치거나 나중에 하려면 관리 화면 시작을 누르세요. 실행 창에서 언제든 이 창을 다시 열 수 있습니다.' if first_setup else
+        ttk.Label(frame, text=('키와 관리 PC 주소를 선택해 준비 ZIP을 저장한 뒤 다음으로 넘어가세요. PC 등록 전에는 실제 설치할 수 없습니다.' if first_setup else
                   '저장한 ZIP을 대상 PC에서 실행하세요. 결과 pc-번호.json은 웹의 PC 연결에서 등록합니다.'),
                   wraplength=850).pack(anchor='w')
-        ttk.Button(frame, text='관리 화면 시작' if first_setup else '닫기', command=self.destroy).pack(anchor='e', pady=(6, 0))
+        ttk.Button(frame, text='다음: HAI-GPT 연결' if first_setup else '닫기',
+                   command=self.finish_setup if first_setup else self.destroy).pack(anchor='e', pady=(6, 0))
         self.run(self.refresh)
+
+    def finish_setup(self):
+        self.completed = True
+        self.destroy()
 
     def destroy(self):
         super().destroy()
@@ -117,7 +123,7 @@ class AccessKeyWindow(tk.Toplevel):
     def selected(self):
         key = next((key for key in self.info['keys'] if key['id'] == self.key_id.get()), None)
         if not key:
-            raise ValueError('먼저 새 키를 만들거나 관리 PC 키를 선택하세요.')
+            raise ValueError('관리 PC 키를 선택하세요. 사용할 기존 키가 없을 때만 새 키를 만드세요.')
         return key
 
     def refresh(self):
@@ -125,7 +131,7 @@ class AccessKeyWindow(tk.Toplevel):
         identifiers = [key['id'] for key in self.info['keys']]
         self.keys.configure(values=identifiers)
         if self.key_id.get() not in identifiers:
-            self.key_id.set(identifiers[0] if identifiers else '')
+            self.key_id.set(identifiers[0] if len(identifiers) == 1 else '')
         addresses = local_addresses()
         self.addresses.configure(values=addresses)
         if self.address.get() not in addresses:
@@ -144,6 +150,9 @@ class AccessKeyWindow(tk.Toplevel):
         self.table.delete(*self.table.get_children())
         if not self.info['keys']:
             self.fingerprint.set('아직 키가 없습니다. 새 키 만들기부터 시작하세요.')
+            return
+        if not self.key_id.get():
+            self.fingerprint.set('키가 여러 개입니다. 기존 PC를 다시 준비한다면 처음 준비할 때 사용한 키를 선택하세요.')
             return
         key = self.selected()
         self.fingerprint.set(key['fingerprint'])

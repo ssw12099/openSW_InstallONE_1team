@@ -103,14 +103,16 @@ function Get-NetFirewallProfile { param($PolicyStore)
     if ($PolicyStore -ne 'ActiveStore') { throw 'Must inspect effective policy' }
     1..3 | ForEach-Object { [pscustomobject]@{Enabled=$script:enabled; DefaultInboundAction=$script:defaultAction} }
 }
-function Get-NetFirewallRule { param($PolicyStore,$Enabled,$Direction,$Action)
+function Get-NetFirewallRule { param($PolicyStore,$Enabled,$Direction,$Action,[switch]$TracePolicyStore)
     if ($PolicyStore -ne 'ActiveStore') { throw 'Must include GPO' }
-    [pscustomobject]@{Name='fixture-rule'}
+    if (-not $TracePolicyStore) { throw 'Rule source must be traced' }
+    [pscustomobject]@{Name=$script:ruleName;PolicyStoreSourceType=$script:sourceType;PolicyStoreSource=$script:sourceStore}
 }
 function Get-NetFirewallPortFilter { param([Parameter(ValueFromPipeline)]$Rule) process { [pscustomobject]@{Protocol=$script:protocol; LocalPort=$script:ports} } }
 function Get-NetFirewallApplicationFilter { param([Parameter(ValueFromPipeline)]$Rule) process { [pscustomobject]@{Program=$script:program;Package=$script:package} } }
 function Get-NetFirewallServiceFilter { param([Parameter(ValueFromPipeline)]$Rule) process { [pscustomobject]@{Service=$script:service} } }
 function Get-NetFirewallAddressFilter { param([Parameter(ValueFromPipeline)]$Rule) process { [pscustomobject]@{RemoteAddress=$script:remote} } }
+$script:ruleName='fixture-rule'; $script:sourceType='GroupPolicy'; $script:sourceStore='fixture-gpo'
 $cases=@(
  @('TCP','22','192.168.0.2','Any','True','Block',$true),
  @('TCP','22','Any','Any','True','Block',$false),
@@ -145,9 +147,50 @@ foreach ($case in $packageCases) {
     try { Assert-RestrictedFirewall '192.168.0.2' } catch { $actual=$false }
     if ($actual -ne $expected) { throw ('Package firewall result differs: '+($case -join ',')) }
 }
-'effective firewall cases passed: 20'
+$script:package=''; $script:service='Any'
+$script:ruleName='Microsoft.AAD.BrokerPlugin_cw5n1h2txyewyS-1-5-18-In-Allow-ServerCapability'
+$script:registryReads=0
+function Get-Item { param($LiteralPath,$ErrorAction)
+    if ($LiteralPath -cne 'Registry::HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules') { throw 'Unexpected registry path' }
+    $script:registryReads++
+    if ($script:registryFailure) { throw 'Registry unreadable' }
+    $key=New-Object psobject
+    $key | Add-Member ScriptMethod GetValue { param($name,$default,$options)
+        if ($name -cne $script:ruleName) { throw 'Rule ID lookup must be exact' }
+        if ($options -ne [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) { throw 'Registry value was expanded' }
+        return $script:rawRule
+    }
+    $key | Add-Member ScriptMethod Dispose { }
+    return $key
+}
+$pfn='PFN=Microsoft.AAD.BrokerPlugin_cw5n1h2txyewy'
+$prefix='v2.33|Action=Allow|Active=TRUE|Dir=In|'
+$familyCases=@(
+ @('Local','PersistentStore',($prefix+$pfn+'|LUOwn=S-1-5-18|'),$false,$true),
+ @('Local','PersistentStore',($prefix+'Name=AAD.BrokerPlugin|'),$false,$false),
+ @('Local','PersistentStore',($prefix+'PFN=|'),$false,$false),
+ @('Local','PersistentStore',($prefix+'PFN=Any|'),$false,$false),
+ @('Local','PersistentStore',($prefix+'PFN=Unknown|'),$false,$false),
+ @('Local','PersistentStore',($prefix+'PFN=*_cw5n1h2txyewy|'),$false,$false),
+ @('Local','PersistentStore',($prefix+$pfn+'|PFN=Any|'),$false,$false),
+ @('Local','PersistentStore',($prefix+'Name='+$pfn+'|'),$false,$false),
+ @('Local','PersistentStore',($prefix+$pfn+'||'),$false,$false),
+ @('Local','PersistentStore',$null,$false,$false),
+ @('Local','PersistentStore',($prefix+$pfn+'|'),$true,$false),
+ @('GroupPolicy','fixture-gpo',($prefix+$pfn+'|'),$false,$false),
+ @('Dynamic','PersistentStore',($prefix+$pfn+'|'),$false,$false),
+ @('Local','OtherStore',($prefix+$pfn+'|'),$false,$false)
+)
+foreach ($case in $familyCases) {
+    $script:sourceType,$script:sourceStore,$script:rawRule,$script:registryFailure,$expected=$case
+    $before=$script:registryReads; $actual=$true
+    try { Assert-RestrictedFirewall '192.168.0.2' } catch { $actual=$false }
+    if ($actual -ne $expected) { throw ('Package-family firewall result differs: '+($case -join ',')) }
+    if (($script:sourceType -ne 'Local' -or $script:sourceStore -ne 'PersistentStore') -and $script:registryReads -ne $before) { throw 'A different policy source used a local rule shadow' }
+}
+'effective firewall cases passed: 34'
 """.replace('__PATH__', quoted))
-        self.assertIn('effective firewall cases passed: 20', output)
+        self.assertIn('effective firewall cases passed: 34', output)
 
     def test_sshd_effective_policy_rejects_password_extra_users_and_forwarding(self):
         quoted = str(ROOT/'scripts/prepare_pc.ps1').replace("'", "''")
@@ -525,6 +568,14 @@ $fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDe
 $legacy=@{controller_ip='192.168.0.2';public_key='__KEY1__';user='installone'}
 $first=@(Get-Controllers $null '192.168.0.2' '__KEY1__' 'installone' 'prepare')
 if ($first.Count -ne 1) { throw 'Initial setup broken' }
+$repeat=@(Get-Controllers $legacy '192.168.0.2' '__KEY1__' 'installone' 'prepare')
+if ($repeat.Count -ne 1) { throw 'Existing matching key no longer works' }
+foreach ($mode in @('prepare','add_controller')) {
+    $reason=''
+    try { Get-Controllers $legacy '192.168.0.2' '__KEY2__' 'installone' $mode | Out-Null } catch { $reason=$_.Exception.Message }
+    if ($reason -notmatch '주소는 같지만 연결키가 다릅니다' -or $reason -notmatch '기존 키' -or $reason -notmatch '키 교체') { throw 'Same-address key conflict has no actionable explanation' }
+}
+if ($legacy.public_key -cne '__KEY1__') { throw 'Conflict changed saved access' }
 $union=@(Get-Controllers $legacy '192.168.0.3' '__KEY2__' 'installone' 'add_controller')
 if ($union.Count -ne 2 -or $union[0].public_key -cne '__KEY1__' -or $union[0].controller_ip -ne '192.168.0.2') { throw 'Existing controller lost' }
 $saved=@{controllers=$union;user='installone'}

@@ -82,6 +82,41 @@ class PackagingTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, '버전'):
                 onboarding.kit(Settings(env_path=self.root / '.env'), '192.168.50.2')
 
+    @unittest.skipUnless(os.name == 'nt', 'Windows preparation GUI')
+    def test_preparation_failure_shows_actual_reason_and_readable_retry_log(self):
+        import tkinter as tk
+        from tkinter import font
+        from types import SimpleNamespace
+        from pc_setup import Preparation
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        window = Preparation(root, dict(controller_ip='192.168.50.2', mode='prepare', public_key=self.public), self.root)
+        reason = '관리 PC 주소는 같지만 연결키가 다릅니다. 기존 키로 ZIP을 다시 저장하세요.'
+        with patch('pc_setup.messagebox.askyesno', return_value=True), patch('pc_setup.messagebox.showerror') as popup, \
+             patch('pc_setup.threading.Thread', side_effect=lambda target, daemon: SimpleNamespace(start=target)), \
+             patch('pc_setup.subprocess.Popen') as process:
+            child = process.return_value.__enter__.return_value
+            child.stdout = ['승인된 테스트 PC입니다.\n', '준비를 마치지 못했습니다: ' + reason + '\n']
+            child.wait.return_value = 1
+            for _ in range(2):
+                window.run()
+                self.assertTrue(window.running)
+                self.assertEqual(window.result.get(), '연결 준비 중…')
+                window.poll()
+                self.assertEqual(window.detail.get(), reason)
+                self.assertEqual(window.result.get(), '준비가 중단되었습니다')
+                self.assertFalse(window.running)
+                self.assertEqual(str(window.start['state']), 'normal')
+                self.assertEqual(window.log.get('1.0', 'end').count(reason), 1, 'Retry replaces previous log; result is not duplicated')
+            popup.assert_not_called()
+        self.assertEqual(font.Font(font=window.log['font']).actual()['family'], '맑은 고딕')
+        self.assertGreater(int(window.log['spacing3']), 0)
+        self.assertTrue(window.log['yscrollcommand'])
+        window.messages.put(('done', '등록 파일을 관리 PC에서 가져오세요.'))
+        window.poll()
+        self.assertEqual(window.result.get(), '준비 완료')
+
     @unittest.skipUnless(os.name == 'nt', 'PowerShell 5.1')
     def test_generated_kit_prefix_executes_in_windows_powershell_without_bom_command(self):
         from pc_setup import preparation_script

@@ -7,7 +7,7 @@ import threading
 import webbrowser
 import uvicorn
 from installone.settings import ROOT, Settings
-from installone.security import OperatorAuth, private_directory, protect, protect_tree
+from installone.security import OperatorAuth, operator_path, private_directory, protect, protect_tree
 from installone.web import create_app
 
 
@@ -25,14 +25,14 @@ def build_server(db_path, ai='mock', executor='mock', port=8765):
             for path in folder.iterdir():
                 if path.is_file():
                     protect(path)
-        for name in ('connections', 'backups'):
+        for name in ('connections', 'backups', 'auth'):
             if (ROOT / 'runtime' / name).exists():
                 protect_tree(ROOT / 'runtime' / name)
         if executor == 'ssh':
             for entry in settings.credentials().values():
                 for field in ('identity_file', 'known_hosts'):
                     protect(Path(entry[field]))
-    setup_token = secrets.token_urlsafe(32) if not (db_path.parent / 'operator.json').is_file() else None
+    setup_token = secrets.token_urlsafe(32) if not operator_path(db_path, executor).is_file() else None
     app = create_app(db_path, settings, setup_token=setup_token)
     server = uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=port, proxy_headers=False, access_log=False))
     url = f'http://127.0.0.1:{port}/' + ('#setup=' + setup_token if setup_token else '')
@@ -56,7 +56,7 @@ if __name__ == '__main__':
         password = getpass.getpass('담당자 비밀번호 (12~128자): ')
         if password != getpass.getpass('다시 입력: '):
             raise SystemExit('비밀번호가 일치하지 않습니다. 변경하지 않았습니다.')
-        OperatorAuth(db_path.parent / 'operator.json').configure(password)
+        OperatorAuth(operator_path(db_path, args.executor)).configure(password)
         print('설정 완료. 실행 중인 서버가 있다면 재시작하세요.')
         raise SystemExit(0)
     server, dashboard_url = build_server(db_path, args.ai, args.executor, args.port)
