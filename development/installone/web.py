@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field
 from .executors import MockExecutor, SSHExecutor
-from .models import Device, PackageSearch, PlanRef, ProfileEdit, ProgramInput, ProgramRequest, StrictModel, Turn, profile_data, winget_profile
+from .models import Device, LabLayout, PackageSearch, PlanRef, ProfileEdit, ProgramInput, ProgramRequest, StrictModel, Turn, profile_data, winget_profile
 from .service import Service
 from .settings import ASSETS, ROOT, Settings
 from .storage import Conflict, Store, dump, now, uid
@@ -265,6 +265,10 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None, *, 
     def register(lab_id: str, body: DevicesInput):
         service().store.register(lab_id, body.devices)
         return {'status': 'saved'}
+
+    @app.post('/api/labs/{lab_id}/layout')
+    def save_layout(lab_id: str, body: LabLayout):
+        return service().store.save_layout(lab_id, body)
 
     @app.get('/api/setup')
     def setup_info():

@@ -8,7 +8,7 @@
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "node --test src/api.test.js ui-lifecycle.test.mjs"
+    "test": "node --test src/api.test.js src/layout.test.js ui-lifecycle.test.mjs"
   },
   "dependencies": {
     "lucide-react": "^1.80.0",

@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { formatSeats, layoutFor, placeSeat, removeSeat, resizeLayout, seatAt, templateLayout, unplaced } from './layout.js';
+
+const range = n => Array.from({ length: n }, (_, i) => i + 1);
+
+test('4-line template fills 36 seats front to back, line by line, with aisles empty', () => {
+  const layout = templateLayout('four', range(36));
+  assert.deepEqual([layout.cols, layout.rows], [6, 9]);
+  assert.equal(Object.keys(layout.cells).length, 36);
+  assert.equal(new Set(Object.values(layout.cells)).size, 36);
+  assert.equal(layout.cells['1'], 0);
+  assert.equal(layout.cells['9'], 8 * 6);
+  assert.equal(layout.cells['10'], 2);
+  assert.equal(layout.cells['19'], 3, 'Center lines are adjacent (back to back)');
+  assert.equal(layout.cells['28'], 5);
+  const used = new Set(Object.values(layout.cells).map(cell => cell % 6));
+  assert.deepEqual([...used].sort(), [0, 2, 3, 5]);
+});
+
+test('lecture template fills rows left to right with a middle aisle', () => {
+  const layout = templateLayout('lecture', range(14));
+  assert.deepEqual([layout.cols, layout.rows], [7, 3]);
+  assert.deepEqual([1, 3, 4, 7, 13].map(s => layout.cells[String(s)]), [0, 2, 4, 7, 14]);
+});
+
+test('layoutFor drops removed PCs and reports newly registered ones as unplaced', () => {
+  const saved = { cols: 3, rows: 2, cells: { '1': 0, '2': 1, '9': 2 } };
+  const layout = layoutFor(saved, [1, 2, 3]);
+  assert.equal(layout.saved, true);
+  assert.deepEqual(layout.cells, { '1': 0, '2': 1 });
+  assert.deepEqual(unplaced(layout, [3, 1, 2]), [3]);
+  assert.equal(layoutFor(null, [1, 2]).saved, false);
+});
+
+test('placing onto an occupied cell swaps, from the tray it bumps the other seat back', () => {
+  const base = { cols: 3, rows: 1, cells: { '1': 0, '2': 1 } };
+  assert.deepEqual(placeSeat(base, 1, 1).cells, { '1': 1, '2': 0 });
+  assert.deepEqual(placeSeat(base, 3, 0).cells, { '2': 1, '3': 0 });
+  assert.deepEqual(removeSeat(base, 2).cells, { '1': 0 });
+  assert.deepEqual(seatAt(base), { 0: 1, 1: 2 });
+});
+
+test('resizing keeps row/column and returns seats outside the grid to the tray', () => {
+  const base = { cols: 4, rows: 2, cells: { '1': 0, '2': 3, '3': 5 } };
+  assert.deepEqual(resizeLayout(base, 3, 2).cells, { '1': 0, '3': 4 });
+  assert.deepEqual(resizeLayout(base, 4, 1).cells, { '1': 0, '2': 3 });
+});
+
+test('formatSeats compresses consecutive runs', () => {
+  assert.equal(formatSeats([7, 1, 2, 3, 4]), '1~4번, 7번');
+  assert.equal(formatSeats([5, 6]), '5번, 6번');
+  assert.equal(formatSeats([]), '');
+});

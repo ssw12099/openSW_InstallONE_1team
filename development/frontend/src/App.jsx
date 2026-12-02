@@ -3,6 +3,9 @@ import { Layers, ArrowUpRight, Monitor, Package, Clock3, Plus, RefreshCw } from 
 import { api, restoreConversation } from './api';
 import Conversation from './components/Conversation';
 import Seats from './components/Seats';
+import SeatMap from './components/SeatMap';
+import LayoutEditor from './components/LayoutEditor';
+import { formatSeats } from './layout';
 import History from './components/History';
 import Admin from './components/Admin';
 import Programs from './components/Programs';
@@ -114,6 +117,19 @@ export default function App({ operatorControls }) {
     return () => { current = false; };
   }, [detailId, jobs]);
   const contextJob = jobDetail?.id === discussionId && jobDetail.plan.lab_id === lab ? jobDetail : null;
+  // Seats picked on the seat map go to the front of the request draft, e.g. "1~4번, 7번 PC에 ".
+  function putSeatsInRequest(seats) {
+    const key = `${lab}:${conversation?.conversation_id || contextJob?.id || 'new'}`;
+    const phrase = `${formatSeats(seats)} PC에 `;
+    setDraft(current => {
+      const same = current?.key === key;
+      return { key, text: same && current.text ? `${phrase}${current.text}` : phrase, editing: same && current.editing };
+    });
+    requestAnimationFrame(() => {
+      const box = document.getElementById('request');
+      if (box) { box.scrollIntoView({ behavior: 'smooth', block: 'center' }); box.focus(); }
+    });
+  }
   async function newConversation() {
     if (conversation?.status === 'ready') {
       await api('/plans/discard', { plan_id: conversation.plan_id, version: conversation.plan_version });
@@ -176,9 +192,11 @@ export default function App({ operatorControls }) {
           {discussionId && labJobs.some(j => j.id === discussionId) && !contextJob ? <div className="panel">작업 결과를 불러오고 있어요…</div> : <Conversation key={`${lab}:${conversation?.conversation_id || contextJob?.id || 'new'}`} lab={lab} profiles={catalog.profiles} conversation={conversation} draft={draft} setDraft={setDraft} sendTurn={sendTurn} turnState={turnState} busy={busy || conversation?.status === 'interpreting'} run={run} job={contextJob} refresh={refresh} onNew={newConversation} onPrograms={() => setPage('programs')} onJob={async id => { setSelected(id); setConversation(await api('/conversations/' + conversation.conversation_id)); setDiscussionJob(id); await refresh(); setPage('history'); }}/>}
           <div className="help-line"><span>새 PC를 연결하시나요?</span><button className="text-button" onClick={() => setPage('pcs')}>처음 한 번만 연결 준비 <ArrowUpRight size={15}/></button></div></div>
           <Seats devices={devices} mock={mock} onManage={() => setPage('pcs')}/></div>}
+        {page === 'install' && catalog.labs.length > 0 && !archived && lab && <SeatMap key={lab} devices={devices} saved={catalog.layouts?.[lab]} mock={mock} onUse={putSeatsInRequest} onEdit={() => setPage('pcs')}/>}
         {page === 'history' && <History key={lab} archived={archived} conversations={conversations.filter(c => c.lab_id === lab)} onResume={record => run(() => resumeConversation(record))} jobs={labJobs} detail={jobDetail} selected={selected} setSelected={setSelected} busy={busy} run={run} refresh={refresh} onDiscuss={(job, text) => run(() => discussJob(job, text))}/>}
         {page === 'monitoring' && !archived && <Monitoring devices={devices} onManage={() => setPage('pcs')}/>}
         {page === 'pcs' && lab && !archived && <Admin key={lab} catalog={catalog} lab={lab} devices={devices} busy={busy} run={run} refresh={refreshCatalog} onManageLabs={() => setPage('labs')}/>}
+        {page === 'pcs' && lab && !archived && <LayoutEditor key={`${lab}:${devices.length}`} lab={lab} devices={devices} saved={catalog.layouts?.[lab]} busy={busy} run={run} refresh={refreshCatalog}/>}
         {page === 'labs' && <Labs onAdd={() => setPage('pcs')} catalog={catalog} busy={busy} run={run} refresh={refreshCatalog} onManage={async id => { await selectLab(id); setPage('pcs'); }} onRemoved={async id => { if (id === lab) await selectLab(''); }}/>}
         {page === 'programs' && <Programs key={lab} catalog={catalog} devices={devices} busy={busy} run={run} refresh={refresh} onPCs={() => setPage('pcs')} onInstall={() => setPage('install')}/>}
         <footer><span>InstallONE · 실습실을 준비하는 더 쉬운 방법</span><details><summary>개발 환경 정보</summary><p>localhost 전용 · 담당자 로그인 8시간 유지<br/>해석 {catalog.server.ai} / 실행 {catalog.server.executor}<br/>소스 {catalog.server.source_sha256.slice(0,12)}</p></details></footer>
