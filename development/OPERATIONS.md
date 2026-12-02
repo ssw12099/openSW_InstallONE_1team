@@ -2,11 +2,11 @@
 
 현재 단계는 **제한 운영 준비판**입니다. 담당자 한 명이 관리 PC에서 사용하며 관리 화면은 그 PC의 `http://127.0.0.1:8765`로만 엽니다. 서버를 인터넷이나 실습실 네트워크에 공개하지 마세요. 아래 확인 범위와 남은 검증을 참고해 소규모 운영부터 시작합니다.
 
-**[GitHub Windows EXE 배포 페이지](https://github.com/ssw12099/openSW_InstallONE_1team/releases)** — 첫 공개 배포 준비 중입니다. 공개된 Release의 Assets에서 `InstallONE-Windows.zip`을 선택하세요.
+**[EXE 포함 테스트 ZIP](https://github.com/ssw12099/openSW_InstallONE_1team/archive/refs/heads/integration/fr01.zip)** — 정식 Release 없이 `integration/fr01` 브랜치에서 내려받아 테스트합니다.
 
 ## 실행 파일과 개발 소스
 
-일반 사용자는 EXE 배포 ZIP을 받습니다. GitHub의 Code → Download ZIP은 개발 소스이며 실행 파일은 별도 빌드 결과입니다. 팀 개발자는 [개발 안내](https://github.com/ssw12099/openSW_InstallONE_1team/blob/integration/fr01/development/README.md)의 Python·프론트 준비 및 EXE 빌드 명령을 사용합니다.
+`integration/fr01`의 **Code → Download ZIP**에는 `development/` 소스와 `InstallONE-테스트/` 실행 파일이 함께 들어 있습니다. 전체 압축을 풀고 `InstallONE-테스트/InstallONE.exe`를 실행하세요. 팀 개발자는 [개발 안내](https://github.com/ssw12099/openSW_InstallONE_1team/blob/integration/fr01/development/README.md)의 Python·프론트 준비 및 EXE 빌드 명령을 사용합니다.
 
 ## EXE 배포 ZIP으로 처음 실행
 
@@ -45,18 +45,17 @@ EXE 실행 창에서 **실제 운영 → 연결 준비·접근키**를 열어 �
 
 `runtime/releases/InstallONE-Windows.zip`을 전달합니다. 대상 준비 EXE도 포함됩니다. 준비 스크립트 변경 후에는 두 EXE를 다시 빌드하고 준비 ZIP을 다시 발급합니다. 개발 소스 보관 ZIP은 `build_release.py --source-zip`으로 생성합니다. 현재 EXE에는 발행자 코드 서명이 없습니다.
 
-## GitHub에 EXE 공개하기 (배포 담당자)
+## 브랜치의 테스트 EXE 갱신
 
-사용자에게는 Releases의 파일을 안내합니다. 로컬 `runtime/releases` 경로는 개발 PC에서 빌드 결과를 보관하는 위치이며 GitHub에서 다운로드할 수 있는 경로가 아닙니다.
+현재 전달 경로는 **`integration/fr01` → Code → Download ZIP → InstallONE-테스트**입니다. `runtime/releases`는 빌드 결과를 보관하는 로컬 경로입니다. `build_release.py`는 로컬 EXE ZIP을 만드는 스크립트이며 GitHub Release나 태그를 생성하지 않습니다.
 
-1. [개발 README의 로컬 검증](https://github.com/ssw12099/openSW_InstallONE_1team/blob/integration/fr01/development/README.md#로컬-검증)을 실행하고 `scripts/build_release.py`로 EXE를 빌드합니다. `runtime/releases/InstallONE-Windows.zip`과 `InstallONE-Windows.zip.sha256`이 공개용 파일입니다. 소스 지문이 붙은 ZIP은 같은 빌드의 보관용 사본입니다.
-2. 변경 소스와 문서를 커밋하여 PR로 검토합니다. GitHub 기본 브랜치는 main이므로 루트 README도 main에 반영해야 첫 방문자가 새 다운로드 안내를 볼 수 있습니다. EXE·개인 설정·키·DB는 Git에 커밋하지 않습니다.
-3. GitHub의 **Releases → Draft a new release**에서 실제 빌드한 커밋을 가리키는 새 버전 태그를 지정하고, 두 공개용 파일을 Assets에 첨부합니다. 이미 공개한 버전의 파일을 조용히 교체하지 말고 새 버전을 만듭니다.
-4. 설명에 변경 내용, 빌드한 커밋, 자동 검사 결과와 VM/학교 PC 미검증 범위를 적습니다. 최초 준비·학교 시험까지 완료했다고 표시하지 않습니다. 대상 준비 EXE는 관리 앱에 포함되어 PC 연결 화면에서 설정과 함께 내려받습니다.
-5. 첨부한 ZIP을 새 폴더에 풀어 `InstallONE.exe`의 처음 시작하기·체험 화면·종료를 확인하고 **Publish release**합니다. 첫 배포 게시에 맞춰 두 README의 '첫 공개 배포 준비 중' 안내를 제거합니다.
-6. 로그인하지 않은 브라우저에서 README → Releases → Assets 다운로드가 되는지 확인합니다. Source code ZIP을 실행 파일로 안내하지 않습니다.
+1. [개발 README의 로컬 검증](https://github.com/ssw12099/openSW_InstallONE_1team/blob/integration/fr01/development/README.md#로컬-검증)을 실행하고 `scripts/build_release.py`로 두 EXE를 빌드합니다. `runtime/releases/InstallONE-Windows.zip`이 실행 파일 묶음입니다.
+2. ZIP을 새 임시 폴더에 풀고 안의 `InstallONE` 폴더를 확인합니다. 기존 테스트 앱을 종료한 뒤 저장소 루트의 `InstallONE-테스트`를 새 폴더 내용으로 교체합니다. `_internal`과 문서까지 통째로 교체하고, 구버전 파일을 섞지 않습니다. 사용자 기록은 `%LOCALAPPDATA%/InstallONE`에 따로 있으므로 복사하지 않습니다.
+3. 소스·문서·`InstallONE-테스트`를 함께 검토하고 커밋합니다. 전역 제외 규칙에는 이 폴더의 앱 EXE·Python 네이티브 모듈(`.pyd`)·공개 CA 인증서만 예외를 두며, `.gitattributes`로 실행 묶음의 바이트를 보존합니다. `.env`·개인키·DB·VM·개발 의존성 폴더를 추가하지 않습니다.
+4. 커밋한 파일만 새 폴더에 추출하여 `InstallONE.exe`의 첫 실행·체험·로그인·종료를 확인합니다. `_internal/pc-setup.zip`에는 대상 준비 EXE가 포함되며, 실제 대상 PC에는 앱의 **연결 준비·접근키**에서 설정을 넣어 저장한 ZIP을 전달합니다.
+5. `integration/fr01`에 반영한 뒤 GitHub의 **Code → Download ZIP**을 다시 받아 실행 파일과 필수 파일이 포함됐는지 확인합니다. 기본 `main`에는 이 변경을 자동 반영하지 않습니다.
 
-공개 버전의 첨부 파일 이름은 `InstallONE-Windows.zip`으로 유지합니다. 첫 정식 Release 공개 후에는 GitHub의 [최신 배포 바로 다운로드 링크](https://github.com/ssw12099/openSW_InstallONE_1team/releases/latest/download/InstallONE-Windows.zip)도 사용할 수 있습니다. 시험용 pre-release는 Releases 목록에서 해당 버전을 선택합니다. 링크 규칙은 [GitHub 공식 안내](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases)를 따릅니다.
+정식 Release·버전 태그·main 병합은 별도 요청과 검토 대상입니다. 릴리즈 수준의 품질 준비가 공개 게시를 뜻하지 않습니다. EXE를 바꾸는 소스 변경 후에는 이 절차로 실행 묶음도 다시 갱신합니다.
 
 ## 매일 사용
 

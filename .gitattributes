@@ -1,0 +1,2 @@
+# Preserve built artifacts exactly; review their sources under development/.
+InstallONE-테스트/** binary
