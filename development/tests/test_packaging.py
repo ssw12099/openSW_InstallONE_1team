@@ -84,12 +84,14 @@ class PackagingTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == 'nt', 'Windows preparation GUI')
     def test_preparation_failure_shows_actual_reason_and_readable_retry_log(self):
+        import gc
         import tkinter as tk
         from tkinter import font
         from types import SimpleNamespace
         from pc_setup import Preparation
         root = tk.Tk()
         root.withdraw()
+        self.addCleanup(gc.collect)
         self.addCleanup(root.destroy)
         window = Preparation(root, dict(controller_ip='192.168.50.2', mode='prepare', public_key=self.public), self.root)
         reason = '관리 PC 주소는 같지만 연결키가 다릅니다. 기존 키로 ZIP을 다시 저장하세요.'
@@ -110,7 +112,8 @@ class PackagingTests(unittest.TestCase):
                 self.assertEqual(str(window.start['state']), 'normal')
                 self.assertEqual(window.log.get('1.0', 'end').count(reason), 1, 'Retry replaces previous log; result is not duplicated')
             popup.assert_not_called()
-        self.assertEqual(font.Font(font=window.log['font']).actual()['family'], '맑은 고딕')
+        # Windows returns a localized family name for the same installed font.
+        self.assertIn(font.Font(font=window.log['font']).actual()['family'], ('맑은 고딕', 'Malgun Gothic'))
         self.assertGreater(int(window.log['spacing3']), 0)
         self.assertTrue(window.log['yscrollcommand'])
         window.messages.put(('done', '등록 파일을 관리 PC에서 가져오세요.'))

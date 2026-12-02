@@ -78,7 +78,7 @@ class OperatorTests(unittest.TestCase):
             for executor, needs_setup in [('mock', False), ('ssh', True)]:
                 launcher, url = server.build_server(db, executor=executor)
                 self.assertEqual('#setup=' in url, needs_setup)
-                self.assertEqual(launcher.config.app.state.auth.path, operator_path(db, executor))
+                self.assertEqual(launcher.config.app.state.auth.path.resolve(), operator_path(db, executor).resolve())
 
     def test_two_initializers_cannot_overwrite_password(self):
         def initialize(password):

@@ -64,7 +64,27 @@
       "Every possible unlabeled or obfuscated secret; scan is limited to the recorded patterns"
     ],
     "evidence_directory": "runtime/prepush-20261202 (ignored local evidence)",
-    "previous_verification_history": "CONTEXT.md and VM_TEST.md"
+    "previous_verification_history": "CONTEXT.md and VM_TEST.md",
+    "ci_portability_followup": {
+      "date_kst": "2026-12-03",
+      "previous_commit": "f1426ec74ab6f8b2261085bd23e5d373b5459aca",
+      "previous_run": "https://github.com/ssw12099/openSW_InstallONE_1team/actions/runs/46908724703",
+      "previous_result": "Both matrices failed two environment-sensitive assertions, 204/206 passed",
+      "causes": [
+        "Windows short temp path RUNNER~1 differs textually from the resolved runneradmin path",
+        "Windows English locale returns Malgun Gothic for the same font requested as 맑은 고딕"
+      ],
+      "fixes": [
+        "Compare resolved authentication paths",
+        "Accept both localized names of the exact expected font",
+        "Collect destroyed GUI test objects on the UI thread before later server tests"
+      ],
+      "local_python_passed": 206,
+      "windows_short_path_reproduction_passed": true,
+      "runtime_code_changed": false,
+      "exe_rebuild_required": false,
+      "security_checks_skipped": false
+    }
   },
   "historical_snapshot_note": "The remaining fields record earlier revisions. Current counts and limits are in latest_validation. Previous ignored local test artifacts were removed at user request.",
   "handoff_date_kst": "2026-11-30",
