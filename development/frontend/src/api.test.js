@@ -1,9 +1,42 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseDeviceCsv, parseDeviceFiles, historyOutcome, restoreConversation } from './api.js';
+import { parseDeviceCsv, parseDeviceFiles, historyOutcome, restoreConversation, registeredTargets, checkConnections, resultSummary } from './api.js';
 
 const device = { seat: 1, host: '192.168.50.18', device_uuid: '12345678-1234-1234-1234-123456789abc',
   user: 'labadmin', host_key: 'preserved', approved_test_vm: true };
+
+test('PC cards show the current stage and keep technical logs out of the summary', () => {
+  const running = { status: 'running', detail: { message: 'PATH C:\\internal 900 seconds', launch_ready: false } };
+  assert.equal(resultSummary(running, 'install'), '프로그램을 설치하고 있어요.');
+  assert.equal(resultSummary(running, 'verification'), '설치가 잘됐는지 확인하고 있어요.');
+  assert.equal(resultSummary({ status: 'verification_failed', detail: { reason: 'launch_failed' } }), '프로그램을 설치했지만 실행 준비를 마치지 못했어요.');
+  for (const status of ['queued', 'checking', 'installed', 'reused', 'connection_failed', 'install_failed', 'needs_review']) {
+    assert.doesNotMatch(resultSummary({ ...running, status }), /PATH|internal|900/);
+  }
+});
+
+test('registration checks only imported devices in the selected lab, excluding revoked keys', () => {
+  const first = { ...device, id: 'one', lab_id: 'demo' };
+  const revoked = { ...first, id: 'two', device_uuid: 'revoked' };
+  const catalog = { devices: [first, revoked, { ...first, lab_id: 'other' }, { ...first, device_uuid: 'old' }] };
+  assert.deepEqual(registeredTargets(catalog, 'demo', [{ ...device, device_uuid: device.device_uuid.toUpperCase() }, { ...revoked, revoked_key: 'key' }]), [first]);
+});
+
+test('first connection checks continue after failures and use at most four requests', async () => {
+  const devices = Array.from({ length: 9 }, (_, i) => ({ id: i + 1, seat: i + 1 }));
+  let active = 0, peak = 0;
+  const progress = [], calls = [];
+  const result = await checkConnections(devices, value => progress.push(value), async path => {
+    calls.push(path); active++; peak = Math.max(peak, active);
+    await new Promise(resolve => setTimeout(resolve, 1)); active--;
+    if (path === '/devices/2/readiness') throw new Error('offline');
+    return { status: path === '/devices/3/readiness' ? 'authentication_failed' : 'ready' };
+  });
+  assert.equal(peak, 4);
+  assert.equal(new Set(calls).size, 9);
+  assert.deepEqual({ ...result, failed: result.failed.sort() }, { total: 9, ready: 7, failed: [2, 3] });
+  assert.equal(progress.at(-1).done, 9);
+});
 
 test('history distinguishes completion from partial failure, uncertainty and running work', () => {
   const job = { state: 'finished', mode: 'ssh', summary: { total: 4, completed: 4, real_success: 3, mock_success: 0, needs_review: 0 } };

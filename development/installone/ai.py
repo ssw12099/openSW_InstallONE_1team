@@ -5,7 +5,7 @@ from contextlib import nullcontext
 from datetime import datetime, timezone
 import httpx
 from pydantic import ValidationError
-from .models import AIResult, AI_TEXT_LIMIT
+from .models import AIResult, AI_TEXT_LIMIT, launch_info
 from .settings import GATEWAY
 from .ai_budget import AIBudget, BudgetExceeded
 
@@ -160,6 +160,7 @@ class Interpreter:
         available = [{k:p[k] for k in ('id','name','aliases','package_id','version','scope') if k in p}
                      for p in catalog.get('profiles', [])]
         for item, profile in zip(available, catalog.get('profiles', [])):
+            item['launch'] = launch_info(profile)
             if profile.get('dependencies'):
                 item['included_programs'] = [{k:d[k] for k in ('name','version','scope')} for d in profile['dependencies']]
         context = dict(lab_id=catalog.get('lab_id'), seats=catalog.get('seats', []), profiles=available,
@@ -249,6 +250,15 @@ unsupported=등록되지 않은 제품의 설치 또는 제공하지 않는 실�
   실패한 PC만 언급하면 이 결과에서 식별한다. job이 없거나 증거가 부족하면 필요한 작업/좌석/오류 문구만 묻는다.
 - 상태/이유/단계를 근거로 쉬운 말로 설명한다. 관측 사실, 가능한 원인, 다음 확인을 구분한다.
   연결 실패만으로 전원이 꺼졌다고 하거나 성공 기록만으로 학생 계정에서도 된다고 단정하지 않는다.
+- launch는 서버가 정한 실행 안내다. 시작 메뉴의 InstallONE 폴더에서 menu 이름으로 찾고,
+  command는 새 명령 프롬프트(CMD)에서 실행한다. 기존 터미널에는 PATH 변경이 반영되지 않을 수 있다.
+  원격 설치 후 다른 로그인 세션은 로그아웃·로그인이 필요할 수 있다. 실제 GUI·학생 계정 실행은 별도 확인이다.
+  evidence.launch_ready=true일 때만 메뉴·PATH 등록까지 확인됐다고 말한다. 없거나 false이면 미확인이다.
+  launch_failed는 설치 파일 유무와 별개로 메뉴·PATH 준비를 마치지 못한 상태다.
+  Python 검색이 Store로 열리거나 메뉴가 없으면 검색을 반복시키지 않는다. 이전 기록에는 바로가기가 없을 수 있다.
+  job.launch.folder가 있으면 Win+R에 그 폴더를 입력하고 python.exe를 여는 직접 확인 방법을 먼저 안내한다.
+  이 경로는 해당 작업의 설치 계정·범위 기준이다. 사용자가 실행하지 못한다고 하는데 설치 기록만으로
+  추가 조치가 필요 없다고 답하지 않는다. 임의의 실행 경로나 명령어, Store 재설치를 제안하지 않는다.
 - verification_failed만으로 실패한 검사를 특정하지 않는다. scope_verified가 없거나 false이면 범위가
   미확인이라는 뜻이며, 실제로 다른 범위에 설치됐다는 증거가 아니다. scope_unverified는 범위 증거 부족,
   version_mismatch는 expected_version(요청)과 version(설치 목록 조회)의 불일치다. 두 버전을 함께 설명하되
@@ -264,7 +274,7 @@ unsupported=등록되지 않은 제품의 설치 또는 제공하지 않는 실�
 - needs_review는 진행 여부 불명, running/queued/checking은 진행 중이다. 재설치를 유도하지 말고
   현재 상태에 맞는 다음 확인을 안내한다. 선택된 job에 needs_review 또는 verification_failed 좌석이 있을 때만
   '설치 상태 다시 확인' 버튼을 사용할 수 있다. 상태 재조회는 설치 명령을 보내지 않는다.
-  job이 없으면 작업 내역의 '이 작업에 대해 물어보기'로 작업을 연결하거나 오류 문구를 알려 달라고 한다.
+  job이 없으면 작업 내역의 '직접 질문하기'(완료된 작업은 '이 작업에 대해 물어보기')로 작업을 연결하거나 오류 문구를 알려 달라고 한다.
   없는 버튼을 안내하거나 이미 상태를 조회한 것처럼 말하지 않는다.
   실패 재시도 요청은 잠금 없는 실패 좌석만 대상으로 새 계획을 만들 수 있고 사용자 확인이 필요하다.
 - 인증/장치 불일치/권한/재부팅 문제는 확인된 이유에 맞춰 관리자에게 필요한 조치를 설명한다.
@@ -313,9 +323,84 @@ question은 ready 이외의 상태에서 반드시 채운다. 출력은 JSON만 
             raise AIError('response_invalid') from None
 
 
+def mock_support(job, text):
+    """Four offline support views over saved evidence, never a live diagnosis."""
+    labels = {'mock_installed': '신규 설치 완료', 'mock_reused': '기존 설치 재사용',
+              'connection_failed': '연결 실패', 'verification_failed': '설치 검증 실패',
+              'install_failed': '설치 실패', 'needs_review': '설치 상태 확인 필요',
+              'not_installed': '재확인 결과 설치 없음', 'queued': '대기 중', 'running': '진행 중', 'checking': '상태 확인 중'}
+    current = {r['seat']: r for r in job['results']}
+    newer_seats = []
+    for row in job.get('later_results', []):
+        previous = current.get(row['seat'])
+        if (previous and previous.get('registered_target_matches') is True and row.get('same_profile') is True
+                and row.get('same_connection') is True and row.get('recorded_seat', row['seat']) == row['seat']):
+            current[row['seat']] = row
+            newer_seats.append(str(row['seat']))
+    rows = list(current.values())
+    groups = {}
+    for row in rows:
+        groups.setdefault(row['status'], []).append(str(row['seat']))
+    facts = '\n'.join(f"{', '.join(seats)}번 PC: {labels.get(status, '상태 확인 필요')}" for status, seats in groups.items())
+    rechecked = [str(r['seat']) for r in rows if r['status'] == 'not_installed' and any(e['stage'] == 'reconcile' for e in r.get('timeline', []))]
+    already = (f"{', '.join(rechecked)}번은 이미 재확인했고, 설치 없음으로 기록됐습니다. " if rechecked else '')
+    if newer_seats:
+        already += f"{', '.join(newer_seats)}번은 같은 설치 조건의 후속 작업 결과를 반영했습니다. "
+    actions = {
+        'queued': '작업 내역에서 실행 차례를 기다려 주세요.',
+        'running': '작업 내역에서 현재 작업이 끝나는지 기다려 주세요.',
+        'checking': '진행 중인 상태 확인 결과를 기다려 주세요.',
+        'needs_review': '{seat}번의 작업 결과에서 ‘설치 상태 다시 확인’을 눌러 주세요.',
+        'connection_failed': 'PC 연결 화면에서 {seat}번의 ‘다시 확인’을 눌러 주세요.',
+        'verification_failed': '{seat}번의 작업 결과에서 ‘설치 상태 다시 확인’을 눌러 주세요.',
+        'not_installed': '{seat}번 PC의 새 설치 계획을 만들어 대상과 프로그램을 확인해 주세요.',
+        'install_failed': '{seat}번의 ‘자세한 결과’를 열어 설치가 멈춘 단계와 오류를 확인해 주세요.',
+    }
+    target = next((r for status in actions for r in rows if r['status'] == status), None)
+    action = actions[target['status']].format(seat=target['seat']) if target else '이 시연 기록에는 추가 조치가 필요한 실패가 없습니다.'
+    causes = []
+    if 'connection_failed' in groups:
+        causes.append('연결 실패는 확인됐지만, 전원·네트워크·연결 설정 중 무엇 때문인지는 기록만으로 알 수 없습니다.')
+    if any(r.get('reason') == 'launch_failed' for r in rows):
+        causes.append('실행 준비 실패가 기록돼 있습니다. 바로가기나 실행 경로 등록이 막힌 구체적인 이유는 미확인입니다.')
+    if 'not_installed' in groups:
+        causes.append('설치 없음은 재조회 결과이며, 설치가 남지 않은 이유까지 확인된 것은 아닙니다.')
+    cause = ' '.join(causes) or '기록에 없는 원인은 추정하지 않습니다.'
+    prefix = '체험 기록 기준의 안내입니다. 실제 PC 상태는 아닙니다.\n\n'
+    if re.search(r'FAQ|자주.*질문', text, re.I):
+        symptom = '아직 설치 완료를 확인하지 못한 PC가 있습니다.' if target else '현재 기록에는 조치가 필요한 설치 실패가 없습니다.'
+        body = (f'FAQ 초안\n증상: {symptom}\n'
+                f'확인된 근거:\n{facts}\n{already}\n가능한 원인: {cause}\n'
+                f'확인 순서: {action}\n해결 확인 기준: 연결 확인을 통과하고, 해당 PC의 후속 설치 결과가 완료 또는 재사용으로 바뀌었는지 확인합니다. 현재 실패 기록만으로 해결됐다고 판단하지 않습니다.')
+    elif re.search(r'비교|비슷한|최근.*작업', text):
+        history = job.get('recent_jobs', [])
+        if not history:
+            comparison = '비교할 이전 작업 기록이 없습니다.'
+        elif any(history[0]['profile'].get(k) != job['profile'].get(k) for k in ('id', 'version', 'scope')):
+            comparison = '직전 작업은 프로그램 버전이나 설치 범위가 달라 같은 조건으로 비교하기 어렵습니다.'
+        else:
+            old = {r['seat']: r for r in history[0]['results']}
+            changed = [f"{r['seat']}번: {labels.get(old[r['seat']]['status'], '상태 확인 필요')} → {labels.get(r['status'], '상태 확인 필요')}"
+                       for r in rows if r['seat'] in old and old[r['seat']]['status'] != r['status']]
+            comparison = '직전 작업과 달라진 결과:\n' + '\n'.join(changed[:20]) if changed else (
+                '직전 작업과 함께 기록된 좌석에서는 상태 변화가 확인되지 않습니다.' if any(r['seat'] in old for r in rows) else '비교할 공통 좌석 기록이 없습니다.')
+            if len(changed) > 20:
+                comparison += f'\n이외 {len(changed)-20}대도 상태가 달라졌습니다. 전체 좌석은 작업 내역에서 확인할 수 있습니다.'
+        body = comparison + '\n' + already + '\n현재 증상은 다음과 같습니다.\n' + facts + '\n같은 실패 표시라도 원인이 같다는 뜻은 아닙니다. ' + cause
+    elif re.search(r'무엇부터|다음\s*조치|지금\s*(?:뭘|무엇|할 일)', text):
+        body = already + '\n지금 할 일 한 가지: ' + action
+    else:
+        body = '확인된 내용:\n' + facts + '\n' + already + '\n원인과 미확인 사항: ' + cause + '\n다음에 할 일 한 가지: ' + action
+    return prefix + body
+
+
 def mock_result(messages, catalog):
     # shortcut: 개발 시연용 규칙이며 자유로운 의미 분석은 HaiGPT 모드에서 검증한다.
-    if catalog.get('job') and re.search(r'분석|원인|FAQ|무엇부터', messages[-1]['content'], re.I):
+    if catalog.get('job') and re.search(r'분석|원인|FAQ|무엇부터|비교|다음\s*조치', messages[-1]['content'], re.I):
+        job = catalog['job']
+        if job['mode'] == 'mock':
+            return AIResult(status='answer', seats=[], all_seats=False, profile='', version='', scope='', unsupported=[],
+                question=mock_support(job, messages[-1]['content']))
         return AIResult(status='answer', seats=[], all_seats=False, profile='', version='', scope='', unsupported=[],
             question='모의 AI에서는 실제 원인 분석이나 FAQ를 생성하지 않습니다. 실제 HaiGPT 모드에서 이 작업을 선택해 질문해 주세요.')
     seats, profile, all_seats, version, scope = [], '', False, '', ''

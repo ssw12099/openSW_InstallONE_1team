@@ -51,7 +51,11 @@ class FirstPreparationTests(unittest.TestCase):
                 self.assertTrue((root / 'InstallONE-setup.json').is_file())
                 rules = {r['Name']: r for r in after['rules']}
                 self.assertEqual(rules['InstallONE-SSH']['RemoteAddress'], ['192.168.0.2'])
-                self.assertEqual(rules['InstallONE-SSH']['Service'], 'sshd')
+                self.assertEqual(rules['InstallONE-SSH']['Service'], 'Any')
+                self.assertTrue(rules['InstallONE-SSH']['Program'].lower().endswith('system32\\openssh\\sshd.exe'))
+                self.assertRegex(output, r'\[\d+초\]')
+                if scenario in ('fresh', 'fresh-module'):
+                    self.assertIn('PC 연결에 필요한 Windows 기능을 설치', output)
                 self.assertEqual(str(rules['OpenSSH-Server-In-TCP']['Enabled']).lower(), 'false')
                 self.assertEqual(rules['Unrelated-Application'], next(r for r in before['rules'] if r['Name'] == 'Unrelated-Application'))
                 self.assertEqual(after['serviceState'], 'Running')

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { FileUp, Monitor, Check } from 'lucide-react';
-import { api, label, date, parseDeviceCsv, parseDeviceFiles } from '../api';
+import { api, label, date, parseDeviceCsv, parseDeviceFiles, registeredTargets, checkConnections } from '../api';
 const blank = { seat: 1, device_uuid: '', host: '', port: 22, credential_id: 'lab', approved_test_vm: false };
 export default function Admin({ catalog, lab, devices, busy, run, refresh, onManageLabs }) {
   const [device, setDevice] = useState(blank);
@@ -32,26 +32,26 @@ export default function Admin({ catalog, lab, devices, busy, run, refresh, onMan
       await api(`/labs/${lab}/enroll`, { devices: records, trusted_files: trusted });
       saved = true;
       setRecords([]); setTrusted(false);
-      await refresh();
-      setRegistration({ kind: 'success', text: '등록·접근권한 결과를 반영했습니다. 아래 PC 목록에서 전체 연결을 확인하세요.' });
+      const current = await refresh();
+      const targets = registeredTargets(current, lab, records);
+      setRegistration({ kind: 'pending', text: '등록을 완료했습니다. 첫 연결을 자동으로 확인하고 있어요…' });
+      const result = await checkAll(targets);
+      setRegistration({ kind: result.failed.length ? 'error' : 'success', text: targets.length
+        ? `등록 완료 · 연결 확인 ${result.ready}대${result.failed.length ? ` · 확인 필요 ${result.failed.length}대. 아래 결과에서 다시 확인할 수 있습니다.` : '. 바로 프로그램 설치를 요청할 수 있습니다.'}`
+        : '접근권한 회수 결과를 반영했습니다.' });
     } catch (cause) {
-      setRegistration({ kind: 'error', text: saved ? '등록은 완료했지만 PC 목록을 갱신하지 못했습니다. 화면을 새로고침해 주세요.' : cause.message });
+      setRegistration({ kind: 'error', text: saved ? '등록은 완료했지만 첫 연결 확인 또는 목록 갱신을 마치지 못했습니다. 새로고침 후 아래에서 다시 확인해 주세요.' : cause.message });
     }
   }
-  async function saveDevices(items) { await api(`/labs/${lab}/devices`, { devices: items }); await refresh(); }
-  async function checkAll() {
-    let next = 0, done = 0;
-    setProgress(`0 / ${devices.length}대 점검 중`);
-    const failures = [];
-    await Promise.all(Array.from({ length: Math.min(4, devices.length) }, async () => {
-      while (next < devices.length) {
-        const current = devices[next++];
-        try { await api(`/devices/${current.id}/readiness`, {}); }
-        catch { failures.push(current.seat); }
-        done++; setProgress(`${done} / ${devices.length}대 점검됨`); await refresh();
-      }
-    }));
-    if (failures.length) throw new Error(`${failures.join(', ')}번 PC 점검 요청을 마치지 못했습니다. 다시 확인해 주세요.`);
+  async function saveDevices(items) {
+    await api(`/labs/${lab}/devices`, { devices: items });
+    await checkAll(registeredTargets(await refresh(), lab, items));
+  }
+  async function checkAll(targets = devices) {
+    const result = await checkConnections(targets, ({ done, total, ready }) => setProgress(`${done} / ${total}대 점검됨 · 연결 확인 ${ready}대`));
+    await refresh();
+    if (result.failed.length) setProgress(`연결 확인 ${result.ready}대 · 확인 필요: ${result.failed.join(', ')}번 PC. 아래 결과를 확인하세요.`);
+    return result;
   }
   return <>
     <section className="panel"><div className="panel-heading"><h2>{catalog.labs.find(item => item.id === lab)?.name || '실습실을 선택하세요'}</h2><button className="secondary-button" disabled={busy} onClick={onManageLabs}>실습실 이름 변경·삭제</button></div><p>선택한 실습실에 PC를 등록하고, 연결 정보를 수정하거나 등록을 해제할 수 있습니다.</p></section>
@@ -67,7 +67,7 @@ export default function Admin({ catalog, lab, devices, busy, run, refresh, onMan
         {registration && <div id="registration-result" ref={registrationNotice} tabIndex={-1} className={registration.kind === 'error' ? 'error-box' : 'success-note'} role={registration.kind === 'error' ? 'alert' : 'status'}>{registration.text}</div>}
         <div className="soft-note">준비 도구는 대상 PC의 연결 설정을 변경합니다. 여러 관리 PC에서 같은 대상 PC에 동시에 설치 작업을 실행하지 마세요. 키 교체·회수 후에도 결과 파일을 직접 가져와 등록하세요.</div></>}
     </section>
-    <details className="panel advanced"><summary>기존 PC 목록을 CSV로 일괄 등록</summary><p>헤더 없이 좌석,UUID,IPv4,포트,연결별칭,true/false 순서입니다. 기존 SSH 연결이 준비된 PC를 한 번에 등록하며, 연결 설정 자체는 변경하지 않습니다.</p><label>CSV 파일<input type="file" accept=".csv" disabled={busy || !lab} onChange={e => { const file = e.target.files[0]; e.target.value=''; if (file) run(async () => { if (file.size > 90000) throw new Error('90KB 이하 CSV 파일을 선택하세요.'); await saveDevices(parseDeviceCsv(await file.text())); setProgress('CSV 등록 완료. 전체 연결 확인을 눌러 주세요.'); }); }}/></label></details>
+    <details className="panel advanced"><summary>기존 PC 목록을 CSV로 일괄 등록</summary><p>헤더 없이 좌석,UUID,IPv4,포트,연결별칭,true/false 순서입니다. 기존 SSH 연결이 준비된 PC를 한 번에 등록하며, 연결 설정 자체는 변경하지 않습니다.</p><label>CSV 파일<input type="file" accept=".csv" disabled={busy || !lab} onChange={e => { const file = e.target.files[0]; e.target.value=''; if (file) run(async () => { if (file.size > 90000) throw new Error('90KB 이하 CSV 파일을 선택하세요.'); await saveDevices(parseDeviceCsv(await file.text())); }); }}/></label></details>
     <section className="panel"><div className="panel-heading"><h2><Monitor size={21}/>등록한 PC {devices.length}대</h2><button className="primary-button" disabled={busy || !devices.length} onClick={() => run(checkAll)}><Check size={17}/>{busy ? '점검 중…' : '전체 연결 확인'}</button></div>{progress && <p className="success-note" role="status">{progress}</p>}
       <div className="table-wrap"><table><thead><tr><th>PC</th><th>연결 상태</th><th>최근 확인</th><th>관리</th></tr></thead><tbody>{devices.map(d => <tr key={d.id}><td><strong>{d.seat}번 PC</strong><small>{d.host}</small></td><td><span className={`status ${d.readiness.status || 'unknown'}`}>{label(d.readiness.status || 'unknown')}</span><small>{d.readiness.message}</small></td><td>{date(d.readiness.checked)}</td><td><div className="button-group"><button className="text-button" disabled={busy} onClick={() => run(async () => { await api(`/devices/${d.id}/readiness`, {}); await refresh(); })}>다시 확인</button><button className="text-button" disabled={busy} onClick={() => { setDevice(Object.fromEntries(Object.keys(blank).map(k => [k,d[k]]))); document.getElementById('manual-connection').open = true; document.getElementById('manual-connection').scrollIntoView({ behavior: 'smooth' }); }}>수정</button><button className="text-button danger" disabled={busy} onClick={() => { if (window.confirm(`${d.seat}번 PC 등록을 해제할까요? 설치 내역은 보존됩니다.`)) run(async () => { await api(`/devices/${d.id}/remove`, {}); await refresh(); }); }}>해제</button></div></td></tr>)}{!devices.length && <tr><td colSpan={4} className="empty-state">아직 등록된 PC가 없습니다.</td></tr>}</tbody></table></div>
     </section>

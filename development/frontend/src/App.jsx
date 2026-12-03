@@ -37,10 +37,12 @@ export default function App({ operatorControls }) {
   const refreshCatalog = useCallback(async () => {
     const c = await api('/catalog'); setCatalog(c);
     setLab(current => [...c.labs, ...(c.archived_labs || [])].some(l => l.id === current) ? current : c.labs.length === 1 ? c.labs[0].id : '');
+    return c;
   }, []);
   const refreshJobs = useCallback(async () => { setJobs(await api('/jobs?summary=true')); }, []);
   const refresh = useCallback(async () => {
-    await Promise.all([refreshCatalog(), refreshJobs()]);
+    const [current] = await Promise.all([refreshCatalog(), refreshJobs()]);
+    return current;
   }, [refreshCatalog, refreshJobs]);
   async function run(action) {
     setBusy(true); setError('');
@@ -160,7 +162,7 @@ export default function App({ operatorControls }) {
       <nav aria-label="주 메뉴">{pages.filter(([id]) => id !== 'labs').map(([id, title, Icon]) => <button key={id} className={page === id ? 'active' : ''} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}><Icon size={17}/>{title}</button>)}</nav>
       <div className="topbar-actions"><span className="environment"><span className="dot"/>{mock ? catalog?.server.ai === 'haigpt' ? '실제 AI · 설치 체험' : '체험 모드' : '로컬 테스트'}</span>{operatorControls}</div></header>
     <main className="main">
-      <div className="mode-note">{!catalog ? '관리 화면에 연결하고 있습니다.' : mock ? '체험 모드에서는 실제 PC에 설치하지 않습니다.' : '승인된 테스트 PC에 설치합니다. 학생 계정 사용은 별도로 확인해 주세요.'}
+      <div className="mode-note">{!catalog ? '관리 화면에 연결하고 있습니다.' : mock ? '성공과 실패가 섞인 4대의 체험 예시입니다. 실제 PC는 변경하지 않습니다.' : '승인된 테스트 PC에 설치합니다. 학생 계정 사용은 별도로 확인해 주세요.'}
         {catalog?.server.ai === 'mock' ? <span> · 요청 해석도 모의 동작입니다.</span> : catalog && <><span> · 요청은 실제 HaiGPT가 해석합니다.</span><button className="text-button ai-check" disabled={busy} onClick={() => run(async () => setAIStatus(await api('/ai/check', {})))}>AI 연결 확인</button></>}
         {aiStatus && <p role="status" className={aiStatus.status === 'connected' ? 'ai-connected' : 'ai-failed'}>{aiStatus.model && `${aiStatus.model} · `}{aiStatus.message}</p>}</div>
       {error && <div className="error-box" role="alert">{error}<button aria-label="오류 닫기" onClick={() => setError('')}>×</button></div>}

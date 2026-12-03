@@ -30,7 +30,7 @@ class AISetupRequired(ValueError):
 
 
 def prepare_startup(real):
-    required = ['frontend/dist/index.html', 'scripts/prepare_pc.ps1', 'scripts/python_task.ps1', 'scripts/winget_task.ps1']
+    required = ['frontend/dist/index.html', 'scripts/prepare_pc.ps1', 'scripts/python_task.ps1', 'scripts/winget_task.ps1', 'scripts/launch_tools.ps1']
     if getattr(sys, 'frozen', False):
         required.append('pc-setup.zip')
     if any(not (ASSETS / name).is_file() for name in required):

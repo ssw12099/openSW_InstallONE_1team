@@ -8,9 +8,11 @@ $process = $null
 $markerOwned = $false
 $rebootRequired = $false
 $stage = 'verification_failed'
+$launchReady = $false
+$failureReason = ''
 function Send-Result($status, $version = '', $example = '', $pip = '') {
     @{status=$status; version=$version; example=$example; pip=$pip; device_uuid=$actualUuid;
-      scope=$config.scope; student_verified=$false;
+      scope=$config.scope; student_verified=$false; launch_ready=$launchReady; reason=$failureReason;
       installer_exit_code=$(if ($process -and $process.HasExited) { $process.ExitCode } else { $null })} | ConvertTo-Json -Compress
 }
 try {
@@ -56,7 +58,7 @@ try {
         $signature = Get-AuthenticodeSignature -LiteralPath $installer
         if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Python Software Foundation(?:,|$)') { throw 'Invalid signature' }
         $allUsers = if ($config.scope -eq 'machine') { 1 } else { 0 }
-        $arguments = '/quiet /norestart InstallAllUsers=' + $allUsers + ' Include_launcher=0 Include_test=0 PrependPath=0 AssociateFiles=0 Shortcuts=0 Include_pip=1 TargetDir="' + $target + '"'
+        $arguments = '/quiet /norestart InstallAllUsers=' + $allUsers + ' Include_launcher=0 Include_test=0 PrependPath=0 AssociateFiles=0 Shortcuts=0 Include_pip=1 Include_tcltk=1 TargetDir="' + $target + '"'
         $process = Start-Process -FilePath $installer -ArgumentList $arguments -PassThru -WindowStyle Hidden
         @{started=[DateTime]::UtcNow.ToString('o'); powershell_pid=$PID; installer_pid=$process.Id} | ConvertTo-Json | Set-Content -LiteralPath $marker -Encoding UTF8
         $process.WaitForExit()
@@ -71,6 +73,16 @@ try {
     if ($LASTEXITCODE -ne 0 -or $example -ne '42') { throw 'Example mismatch' }
     $pip = & $python -I -m pip --version
     if ($LASTEXITCODE -ne 0 -or $pip -notmatch '^pip [0-9]') { throw 'pip missing' }
+    try {
+        if (-not (Test-Path -LiteralPath (Join-Path $target 'Lib\idlelib\__main__.py') -PathType Leaf)) { throw 'IDLE missing.' }
+        Set-ApplicationAccess @(
+            @{name=('Python ' + $config.version + ' (InstallONE)');target=$python;arguments=''},
+            @{name=('IDLE ' + $config.version + ' (InstallONE)');target=(Join-Path $target 'pythonw.exe');arguments='-m idlelib'}
+        ) @($target, (Join-Path $target 'Scripts'))
+        $launchReady = $true
+    } catch {
+        if ($config.action -eq 'install') { $failureReason = 'launch_failed'; throw }
+    }
     $status = if ($config.action -eq 'probe') { 'verified' } elseif ($reused) { 'reused' } else { 'installed' }
     $pipVersion = ($pip -split ' ')[1]
     Send-Result $status $version $example $pipVersion

@@ -236,8 +236,56 @@ $tokens=$null; $parseErrors=$null
 if ($parseErrors.Count) {{ throw 'PowerShell syntax error' }}
 """)
 
-    def test_start_menu_shortcut_is_idempotent_and_preserves_existing_commands(self):
+    def test_launch_path_preserves_other_entries_and_moves_python_ahead_of_aliases(self):
+        path = str(ROOT/'scripts/launch_tools.ps1').replace("'", "''")
+        output = self.powershell(r'''
+$ErrorActionPreference='Stop'
+$tokens=$null; $errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('__PATH__',[Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
+$fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Merge-LaunchPath'},$true)
+. ([scriptblock]::Create($fn.Extent.Text))
+$old='%SystemRoot%\System32;C:\Users\student\AppData\Local\Microsoft\WindowsApps;C:\Program Files\InstallONE\Python314\;C:\Other Tool\bin'
+$paths=@('C:\Program Files\InstallONE\Python314','C:\Program Files\InstallONE\Python314\Scripts')
+$expected=($paths -join ';')+';%SystemRoot%\System32;C:\Users\student\AppData\Local\Microsoft\WindowsApps;C:\Other Tool\bin'
+$actual=Merge-LaunchPath $old $paths
+if ($actual -cne $expected -or (Merge-LaunchPath $actual $paths) -cne $actual) { throw 'PATH lost entries, kept duplicates or was not idempotent.' }
+if ((Merge-LaunchPath '' $paths) -cne ($paths -join ';')) { throw 'Empty PATH produced an empty search entry.' }
+'path merge passed'
+'''.replace('__PATH__', path))
+        self.assertIn('path merge passed', output)
+
+    def test_launch_targets_use_verified_locations_and_refuse_missing_commands(self):
         path = str(ROOT/'scripts/winget_task.ps1').replace("'", "''")
+        output = self.powershell(r'''
+$ErrorActionPreference='Stop'
+$tokens=$null; $errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('__PATH__',[Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
+$fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Set-ProgramAccess'},$true)
+. ([scriptblock]::Create($fn.Extent.Text))
+function Set-ApplicationAccess($Links,$Paths) { $script:target=$Links[0].target; $script:commandPath=$Paths[0] }
+function Test-Path { return -not $script:missing }
+$cases=@(
+  @('Git.Git','git-bash.exe','cmd'),
+  @('Microsoft.VisualStudioCode','Code.exe','bin'),
+  @('EclipseFoundation.Eclipse.Java','eclipse\eclipse.exe','eclipse'),
+  @('ArduinoSA.IDE.stable','Arduino IDE.exe',''))
+foreach ($case in $cases) {
+    $config=[pscustomobject]@{package_id=$case[0];scope='machine';action='install'}
+    $script:installedEntry=[pscustomobject]@{InstallLocation='C:\Fixture Program';WinGetInstallerType='portable'}
+    Set-ProgramAccess
+    $expected=if ($case[2]) { Join-Path 'C:\Fixture Program' $case[2] } else { 'C:\Fixture Program' }
+    if ($script:target -ne (Join-Path 'C:\Fixture Program' $case[1]) -or $script:commandPath -ne $expected) { throw 'Wrong launch path.' }
+    $script:missing=$true; $rejected=$false
+    try { Set-ProgramAccess } catch { $rejected=$true }
+    if (-not $rejected) { throw 'Missing command was accepted.' }
+    $script:missing=$false
+}
+'launch targets passed'
+'''.replace('__PATH__', path))
+        self.assertIn('launch targets passed', output)
+
+    def test_start_menu_shortcut_is_idempotent_and_preserves_existing_commands(self):
+        path = str(ROOT/'scripts/launch_tools.ps1').replace("'", "''")
         with tempfile.TemporaryDirectory(prefix='InstallONE shortcut ') as folder:
             code = r'''
 $ErrorActionPreference='Stop'
@@ -540,6 +588,7 @@ $writer=$ast.Find({param($node) $node -is [Management.Automation.Language.Functi
 $condition=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.IfStatementAst] -and $node.Extent.Text.StartsWith('if (-not (Get-Service sshd')},$true))[0]
 if (-not $condition.Clauses.Count) { throw 'Setup capability block missing' }
 function Add-WindowsCapability { [pscustomobject]@{RestartNeeded=$true} }
+function Write-SetupProgress { }
 function Test-Path { return $false }
 function Set-PrivateAcl { }
 function Get-NetFirewallRule { }

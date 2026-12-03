@@ -1,5 +1,10 @@
 ﻿# User-run onboarding for an approved lab PC, never the controller.
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$preparationClock = [Diagnostics.Stopwatch]::StartNew()
+function Write-SetupProgress([string]$Message) {
+    Write-Host ('[{0:N0}초] {1}' -f $preparationClock.Elapsed.TotalSeconds, $Message)
+}
 function Assert-TrustedPath([string]$Path) {
     $item = Get-Item -LiteralPath $Path -Force
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw '보호할 경로에 링크를 사용할 수 없습니다.' }
@@ -12,7 +17,8 @@ function Set-PrivateAcl([string]$Path) {
     $item = Get-Item -LiteralPath $Path -Force
     $acl = if ($item.PSIsContainer) { New-Object Security.AccessControl.DirectorySecurity } else { New-Object Security.AccessControl.FileSecurity }
     $inherit = if ($item.PSIsContainer) { 'OICI' } else { '' }
-    $acl.SetSecurityDescriptorSddlForm("D:P(A;$inherit;FA;;;SY)(A;$inherit;FA;;;BA)")
+    # sshd runs as SYSTEM: an individual admin owner can pass -t but fail service startup.
+    $acl.SetSecurityDescriptorSddlForm("O:BAD:P(A;$inherit;FA;;;SY)(A;$inherit;FA;;;BA)")
     Set-Acl -LiteralPath $Path -AclObject $acl
 }
 function Assert-RestrictedFirewall([string[]]$Controllers, [switch]$FirstPreparation) {
@@ -268,10 +274,11 @@ function Set-ControllerAccess($Controllers, [string]$User, [string]$Folder, [str
         Write-PrivateFile $Stamp ($state | ConvertTo-Json -Depth 4) $Folder
         return
     }
+    # A service-name filter requires a service SID; keep the executable, port and controller IP restrictions.
     if (Get-NetFirewallRule -Name 'InstallONE-SSH' -ErrorAction SilentlyContinue) {
-        Set-NetFirewallRule -Name 'InstallONE-SSH' -Enabled True -Direction Inbound -Action Allow -Protocol TCP -LocalPort 22 -RemoteAddress $ips -Profile Any -Program (Join-Path $env:WINDIR 'System32\OpenSSH\sshd.exe') -Service sshd
+        Set-NetFirewallRule -Name 'InstallONE-SSH' -Enabled True -Direction Inbound -Action Allow -Protocol TCP -LocalPort 22 -RemoteAddress $ips -Profile Any -Program (Join-Path $env:WINDIR 'System32\OpenSSH\sshd.exe') -Service Any
     } else {
-        New-NetFirewallRule -Name 'InstallONE-SSH' -DisplayName 'InstallONE management PCs' -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 -RemoteAddress $ips -Profile Any -Program (Join-Path $env:WINDIR 'System32\OpenSSH\sshd.exe') -Service sshd | Out-Null
+        New-NetFirewallRule -Name 'InstallONE-SSH' -DisplayName 'InstallONE management PCs' -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 -RemoteAddress $ips -Profile Any -Program (Join-Path $env:WINDIR 'System32\OpenSSH\sshd.exe') -Service Any | Out-Null
     }
     Assert-RestrictedFirewall $ips
     # Keep the previous stamp until success so retries still allow the old firewall scope.
@@ -331,6 +338,7 @@ try {
         }
         Write-Host 'YES 또는 NO를 입력해 주세요. 예: yes / no'
     }
+    Write-SetupProgress '파일·서비스·방화벽 사전 점검을 시작합니다.'
     $stamp = Join-Path $env:ProgramData 'InstallONE-setup.json'
     $folder = Join-Path $env:ProgramData 'ssh'
     $sshdConfig = Join-Path $folder 'sshd_config'
@@ -379,20 +387,29 @@ try {
         Write-Host "실행 전 SSH·키·방화벽 백업: $backup"
         Write-Host ('전환할 로컬 SSH 규칙: ' + $(if ($legacyRules.Count) { $legacyRules -join ', ' } else { '없음' }))
         [Net.ServicePointManager]::SecurityProtocol = $originalTls -bor [Net.SecurityProtocolType]::Tls12
-        Write-Host 'WinGet 실행 환경을 먼저 확인합니다. 이 단계가 실패하면 SSH 설정은 변경하지 않습니다.'
+        Write-SetupProgress 'WinGet 실행 환경을 먼저 확인합니다. 이 단계가 실패하면 SSH 설정은 변경하지 않습니다.'
         if (-not (Get-Module -ListAvailable Microsoft.WinGet.Client)) {
+            Write-SetupProgress 'NuGet 패키지 공급자를 준비합니다. 인터넷 다운로드가 필요할 수 있습니다.'
             Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force | Out-Null
+            Write-SetupProgress 'Microsoft.WinGet.Client 모듈을 다운로드·설치합니다.'
             Install-Module Microsoft.WinGet.Client -Repository PSGallery -Scope AllUsers -Force
         }
+        Write-SetupProgress 'WinGet 모듈을 불러오고 실행 상태를 확인합니다.'
         Import-Module Microsoft.WinGet.Client
-        try { Get-WinGetVersion | Out-Null } catch { Repair-WinGetPackageManager -AllUsers | Out-Null }
+        try { Get-WinGetVersion | Out-Null } catch {
+            Write-SetupProgress 'WinGet 실행 환경을 복구합니다. 추가 다운로드가 필요할 수 있습니다.'
+            Repair-WinGetPackageManager -AllUsers | Out-Null
+        }
         Get-WinGetVersion | Out-Null
+        Write-SetupProgress 'WinGet 준비를 마쳤습니다.'
         $rollbackNeeded = $true
         if ($serviceConfig -and $serviceConfig.State -ne 'Stopped') { Stop-Service sshd }
     }
     if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) {
         if ($mode -ne 'prepare') { throw 'SSH 서비스가 없습니다. 기존 연결 상태를 먼저 확인하세요.' }
+        Write-SetupProgress 'PC 연결에 필요한 Windows 기능을 설치하고 있습니다. 처음에는 몇 분 정도 걸릴 수 있습니다.'
         $capability = Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
+        Write-SetupProgress 'Windows OpenSSH 서버 설치 요청이 끝났습니다.'
         Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue | Disable-NetFirewallRule
         if ($capability.RestartNeeded) { throw 'Windows 기능 준비에 재부팅이 필요합니다. 자동 재부팅하지 않습니다. 관리자가 확인한 뒤 준비 도구를 다시 실행하세요.' }
     }
@@ -402,6 +419,7 @@ try {
     $serviceConfig = Get-CimInstance Win32_Service -Filter "Name='sshd'"
     if (-not $serviceConfig -or $serviceConfig.PathName.Trim('"') -ine $sshd -or $serviceConfig.StartName -ne 'LocalSystem') { throw 'SSH 서비스 실행 경로 또는 계정이 기본 설정과 다릅니다. 관리자 확인이 필요합니다.' }
     if ($mode -eq 'prepare') {
+        Write-SetupProgress 'SSH 설정·호스트 키를 준비합니다.'
         foreach ($name in $legacyRules) { Set-NetFirewallRule -PolicyStore PersistentStore -Name $name -Enabled False }
         $configuration = @('Port 22', 'PubkeyAuthentication yes', 'PasswordAuthentication no', 'AuthenticationMethods publickey',
           ('AllowUsers ' + $user.ToLowerInvariant()), 'AuthorizedKeysFile __PROGRAMDATA__/ssh/installone_authorized_keys',
@@ -419,11 +437,14 @@ try {
         Assert-SshPolicy $effective $user
     }
     $removeKey = if ($mode -eq 'revoke_controller') { $setup.public_key } else { '' }
+    Write-SetupProgress '관리 PC 공개키와 방화벽 허용 주소를 적용합니다.'
     Set-ControllerAccess $controllers $user $folder $stamp $removeKey
     if ($mode -eq 'prepare') {
+        Write-SetupProgress 'SSH 서비스를 시작합니다.'
         Set-Service sshd -StartupType Automatic
         Start-Service sshd
     }
+    Write-SetupProgress '최종 서비스·방화벽 상태를 확인하고 등록 파일을 저장합니다.'
     Assert-RestrictedFirewall @($controllers.controller_ip)
     if ((Get-Service sshd).Status -ne 'Running') { throw 'SSH 서비스가 실행 중이 아닙니다.' }
     $activeRule = Get-NetFirewallRule -PolicyStore ActiveStore -Name 'InstallONE-SSH'
@@ -445,6 +466,7 @@ try {
         else { [IO.File]::Move($temporary, $output) }
     } finally { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary } }
     $rollbackNeeded = $false
+    Write-SetupProgress '대상 PC 준비와 등록 파일 저장을 마쳤습니다. 관리 PC에서 실제 연결을 확인하세요.'
     Write-Host "준비 완료. $output 파일을 USB로 가져와 InstallONE에서 등록하세요."
 } catch {
     Write-Host ('준비를 마치지 못했습니다: ' + $_.Exception.Message) -ForegroundColor Red
