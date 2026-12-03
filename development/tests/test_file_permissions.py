@@ -78,10 +78,15 @@ foreach ($name in @('Assert-TrustedPath','Set-PrivateAcl')) {
 $refused=$false
 try { Set-PrivateAcl $env:INSTALLONE_ACL_TEST } catch { if ($_.Exception.Message -notmatch '소유자') { throw }; $refused=$true }
 if (-not $refused) { throw 'Untrusted owner accepted' }
-$safe = Join-Path (Split-Path -Parent $env:INSTALLONE_ACL_TEST) 'trusted.txt'
-if (-not (Test-Path -LiteralPath $safe)) { [IO.File]::WriteAllText($safe, 'test only') }
+$safe = Join-Path (Split-Path -Parent $env:INSTALLONE_ACL_TEST) ('trusted-' + (Split-Path -Leaf $env:INSTALLONE_ACL_TEST))
+if ((Get-Item -LiteralPath $env:INSTALLONE_ACL_TEST).PSIsContainer) { [IO.Directory]::CreateDirectory($safe) | Out-Null }
+else { [IO.File]::WriteAllText($safe, 'test only') }
+$userOwned = Get-Acl -LiteralPath $safe
+$userOwned.SetOwner([Security.Principal.WindowsIdentity]::GetCurrent().User)
+Set-Acl -LiteralPath $safe -AclObject $userOwned
 Set-PrivateAcl $safe
 $safeAcl = Get-Acl -LiteralPath $safe
+if ($safeAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne 'S-1-5-32-544') { throw 'sshd service cannot trust an individual admin owner' }
 if (-not $safeAcl.AreAccessRulesProtected) { throw 'Trusted file ACL was not restricted' }
 foreach ($rule in $safeAcl.Access) {
     if ($rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin @('S-1-5-18','S-1-5-32-544')) { throw 'Unexpected ACL entry' }

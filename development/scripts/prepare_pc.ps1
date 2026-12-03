@@ -12,7 +12,8 @@ function Set-PrivateAcl([string]$Path) {
     $item = Get-Item -LiteralPath $Path -Force
     $acl = if ($item.PSIsContainer) { New-Object Security.AccessControl.DirectorySecurity } else { New-Object Security.AccessControl.FileSecurity }
     $inherit = if ($item.PSIsContainer) { 'OICI' } else { '' }
-    $acl.SetSecurityDescriptorSddlForm("D:P(A;$inherit;FA;;;SY)(A;$inherit;FA;;;BA)")
+    # sshd runs as SYSTEM: an individual admin owner can pass -t but fail service startup.
+    $acl.SetSecurityDescriptorSddlForm("O:BAD:P(A;$inherit;FA;;;SY)(A;$inherit;FA;;;BA)")
     Set-Acl -LiteralPath $Path -AclObject $acl
 }
 function Assert-RestrictedFirewall([string[]]$Controllers, [switch]$FirstPreparation) {

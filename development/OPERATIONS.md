@@ -32,6 +32,8 @@ Windows 기본 앱 규칙은 `Package` 조회가 비어 있어도 원본에 패�
 
 도구는 파일 소유자·링크·서비스 경로/계정·방화벽 정책·재부팅 대기를 먼저 점검하고 확인된 문제를 함께 표시합니다. WinGet 모듈 설치와 실행 확인을 SSH 전환보다 먼저 수행합니다. 다운로드·학교 보안 정책·재부팅 요청에 따라 중단될 수 있습니다.
 
+SSH 설정·호스트 개인키·공개키 등록 파일은 Administrators 그룹 소유로 지정하고 SYSTEM과 Administrators만 접근하도록 보호합니다. 개별 관리자 사용자 소유로 남기면 사용자 계정의 설정 검사는 통과해도 SYSTEM으로 실행하는 SSH 서비스에서 거부될 수 있습니다. 수정 전 내려받은 대상 PC 준비 ZIP은 다시 생성해야 합니다. 처음 준비 시험의 초기화 기준과 순서는 [VM 시험 안내](VM_TEST.md#매번-처음-준비부터-직접-시험)를 따릅니다.
+
 최초 전환 대상은 로컬 PersistentStore의 **TCP 22 전용** `OpenSSH-Server-In-TCP`, `InstallONE-SSH`, `InstallONE-SSH-*` 허용 규칙입니다. 프로그램/서비스 조건도 Windows 기본 sshd와 맞아야 합니다. 이 규칙은 백업 후 비활성화하고 현재 관리 PC 주소만 허용하는 `InstallONE-SSH`를 적용합니다. 학교 GPO·차단 규칙·일반 포트 범위·다른 앱 규칙은 자동 수정하지 않습니다. VM1 진단에서 나온 이전 HostOnly 규칙도 이 전환 범위에 해당합니다.
 
 백업은 대상 PC의 `%ProgramData%\InstallONE-setup-backups\날짜-식별자`에 저장합니다. SSH 설정·키·기존 권한·관련 규칙·서비스 상태가 들어 있으며 SYSTEM과 Administrators만 접근하도록 보호합니다. 개인키가 포함되므로 Git·메신저에 올리지 마세요. 기존 호스트 키와 `administrators_authorized_keys`의 내용은 준비 성공 시에도 보존합니다.
