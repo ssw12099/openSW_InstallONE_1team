@@ -50,6 +50,7 @@ def build_executables():
                     '--add-data', f'{ROOT / "scripts/prepare_pc.ps1"}:scripts',
                     '--add-data', f'{ROOT / "scripts/python_task.ps1"}:scripts',
                     '--add-data', f'{ROOT / "scripts/winget_task.ps1"}:scripts',
+                    '--add-data', f'{ROOT / "scripts/launch_tools.ps1"}:scripts',
                     '--add-data', f'{template}:.', str(ROOT / 'desktop.py')], check=True, cwd=ROOT)
     application = work / 'dist/InstallONE'
     for name in ('OPERATIONS.md', 'VM_TEST.md', 'MONITORING.md'):
@@ -62,7 +63,7 @@ def build_executables():
         '4. 사용을 마치면 실행 창에서 **서버 종료**를 누르세요.\n\n'
         '실제 운영에는 AI 설정과 Windows OpenSSH 클라이언트가 필요합니다. 처음 실제 운영은 **연결 준비 → 다음: HAI-GPT 연결 → 키·모델 입력 → 저장하고 시작** 순서입니다. 중간 창을 닫으면 서버를 시작하지 않습니다. 이후에도 서버를 켠 채 **연결 준비·접근키**에서 대상 PC 준비 ZIP을 저장할 수 있습니다. 키를 만들거나 선택하고 연결 목적과 관리 PC 주소를 고르세요. 결과 파일은 웹의 **PC 연결**에서 등록합니다. 승인된 별도 대상 PC에서 실행하세요.\n\n'
         '체험과 실제 운영의 담당자 비밀번호·로그인은 별개이며 각 모드에서 처음 한 번씩 설정합니다. 비밀번호 재설정도 선택한 모드에만 적용됩니다.\n\n'
-        '기록·키·설정은 `%LOCALAPPDATA%/InstallONE`에 보관됩니다. 테스트 초기화 시에도 SSH 연결키 쌍은 보존하세요. 키를 지우면 기존 PC 등록 파일을 사용할 수 없습니다.\n\n'
+        '기록·키·설정은 `%LOCALAPPDATA%/InstallONE`에 보관됩니다. 기존 PC 등록을 유지할 때는 SSH 연결키 쌍을 보존하세요. VM까지 처음 상태로 되돌리는 시험은 전체 백업 후 관리 앱의 runtime도 초기화하고 새 연결키·준비 ZIP을 만듭니다. `.env`는 보존합니다. 자세한 순서는 테스트 범위를 참고하세요.\n\n'
         '[연결·백업·업데이트 안내](OPERATIONS.md) · [테스트 범위](VM_TEST.md) · [모니터링 연동](MONITORING.md)\n\n'
         '[개발·테스트 README](https://github.com/ssw12099/openSW_InstallONE_1team/blob/integration/fr01/development/README.md) · '
         '[최신 테스트 ZIP](https://github.com/ssw12099/openSW_InstallONE_1team/archive/refs/heads/integration/fr01.zip)\n', encoding='utf-8-sig')

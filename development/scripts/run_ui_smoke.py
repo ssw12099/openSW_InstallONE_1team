@@ -54,7 +54,7 @@ def main():
     setup_token = secrets.token_urlsafe(32)
     app = create_app(folder/'mock.sqlite3', Settings(env_path=folder/'.env'), setup_token=setup_token)
     password = secrets.token_urlsafe(24)
-    server = uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=UI_PORT, access_log=False, log_level='error', proxy_headers=False))
+    server = uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=UI_PORT, access_log=False, log_level='error', proxy_headers=False, timeout_graceful_shutdown=3))
     thread = threading.Thread(target=server.run, daemon=True)
     process = None
     report = {'mode': 'mock', 'ports_before': {str(p): listening(p) for p in (UI_PORT, CDP_PORT)}}
@@ -83,6 +83,7 @@ def main():
         if {t['id'] for t in report['targets_after']} != {t['id'] for t in report['targets_before']}:
             raise RuntimeError('UI test left browser targets behind')
         if completed.returncode:
+            print(completed.stderr[-8000:], file=sys.stderr)
             raise RuntimeError('UI smoke failed; see ' + str(folder/'smoke.log'))
         print(completed.stdout.strip())
     finally:

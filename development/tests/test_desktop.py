@@ -86,7 +86,7 @@ class DesktopTests(unittest.TestCase):
                 settings.return_value.secrets.return_value = {}
                 with self.assertRaisesRegex(ValueError, '프로그램 파일'):
                     desktop.prepare_startup(False)
-                for name in ('frontend/dist/index.html', 'scripts/prepare_pc.ps1', 'scripts/python_task.ps1', 'scripts/winget_task.ps1'):
+                for name in ('frontend/dist/index.html', 'scripts/prepare_pc.ps1', 'scripts/python_task.ps1', 'scripts/winget_task.ps1', 'scripts/launch_tools.ps1'):
                     path = root / name
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.touch()

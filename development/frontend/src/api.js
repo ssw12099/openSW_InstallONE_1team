@@ -67,6 +67,44 @@ const labels = {
   permission_failed: '권한 부족', configuration_error: '연결 준비 필요', unknown: '점검 전', busy: '진행 여부 확인 필요', package_manager_missing: '설치 기능 준비 필요',
 };
 export const label = value => labels[value] || value;
+export function resultSummary(result, stage) {
+  if (result.status === 'running') return {
+    connection: 'PC에 연결하고 있어요.', preflight: '설치된 프로그램을 확인하고 있어요.',
+    install: '프로그램을 설치하고 있어요.', verification: '설치가 잘됐는지 확인하고 있어요.',
+    reconcile: '설치 상태를 다시 확인하고 있어요.',
+  }[stage] || '작업을 진행하고 있어요.';
+  if (result.status === 'verification_failed' && result.detail?.reason === 'launch_failed') return '프로그램을 설치했지만 실행 준비를 마치지 못했어요.';
+  return {
+    queued: '차례를 기다리고 있어요.', checking: '설치 상태를 다시 확인하고 있어요.',
+    installed: '설치가 완료됐어요.', reused: '이미 설치된 프로그램을 사용할 수 있어요.',
+    verified_after_review: '설치된 프로그램을 확인했어요.',
+    mock_installed: '새로 설치된 경우의 체험 결과입니다.', mock_reused: '이미 설치된 경우의 체험 결과입니다.',
+    connection_failed: 'PC에 연결할 수 없어요. PC 연결 화면에서 상태를 확인해 주세요.',
+    install_failed: '설치를 마치지 못했어요.', verification_failed: '설치 결과를 확인하지 못했어요.',
+    needs_review: '설치가 끝났는지 다시 확인해 주세요.', not_installed: '설치된 프로그램을 찾지 못했어요.',
+  }[result.status] || '현재 상태를 확인해 주세요.';
+}
+export function registeredTargets(catalog, lab, records) {
+  const uuids = new Set(records.filter(r => !r.revoked_key).map(r => r.device_uuid.toLowerCase()));
+  return catalog.devices.filter(d => d.lab_id === lab && uuids.has(d.device_uuid.toLowerCase()));
+}
+export async function checkConnections(devices, progress, request = api) {
+  let next = 0, done = 0, ready = 0;
+  const failed = [];
+  progress({ done, total: devices.length, ready });
+  await Promise.all(Array.from({ length: Math.min(4, devices.length) }, async () => {
+    while (next < devices.length) {
+      const device = devices[next++];
+      try {
+        const result = await request(`/devices/${device.id}/readiness`, {});
+        if (['ready', 'mock_ready'].includes(result.status)) ready++;
+        else failed.push(device.seat);
+      } catch { failed.push(device.seat); }
+      progress({ done: ++done, total: devices.length, ready });
+    }
+  }));
+  return { total: devices.length, ready, failed };
+}
 export function historyOutcome(job) {
   const success = job.mode === 'mock' ? job.summary.mock_success : job.summary.real_success;
   const review = job.summary.needs_review;

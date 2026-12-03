@@ -1,4 +1,4 @@
-# Fixed WinGet adapter. The caller supplies data, never executable PowerShell.
+﻿# Fixed WinGet adapter. The caller supplies data, never executable PowerShell.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $WarningPreference = 'SilentlyContinue'
@@ -16,69 +16,43 @@ function Get-AgreementOptions($command) {
     }
     return $options
 }
-function Assert-PlainPath($path) {
-    for ($part = $path; $part; $part = Split-Path -Path $part -Parent) {
-        if ((Test-Path -LiteralPath $part) -and ((Get-Item -LiteralPath $part -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            throw 'Shortcut paths must not contain links or junctions.'
-        }
-    }
-}
-
-function Set-StartMenuShortcut($target, $shortcut) {
-    Assert-PlainPath $target
-    Assert-PlainPath $shortcut
-    if (-not (Test-Path -LiteralPath $target -PathType Leaf)) { throw 'Program executable missing.' }
-    $target = (Get-Item -LiteralPath $target).FullName
-    $shell = New-Object -ComObject WScript.Shell
-    try {
-        if (Test-Path -LiteralPath $shortcut) {
-            $link = $shell.CreateShortcut($shortcut)
-            if ($link.TargetPath -ine $target -or $link.Arguments) { throw 'Existing shortcut belongs to another command.' }
-            return
-        }
-        New-Item -ItemType Directory -Path (Split-Path -Path $shortcut -Parent) -Force | Out-Null
-        $link = $shell.CreateShortcut($shortcut)
-        $link.TargetPath = $target
-        $link.WorkingDirectory = Split-Path -Path $target -Parent
-        $link.IconLocation = $target + ',0'
-        $link.Save()
-        $saved = $shell.CreateShortcut($shortcut)
-        try {
-            if ($saved.TargetPath -ine $target) { throw 'Shortcut could not be verified.' }
-        } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($saved) }
-    } finally {
-        if ($link) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($link) }
-        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell)
-    }
-}
-
-function Set-PortableShortcut {
+function Set-ProgramAccess {
     $programs = @{
-        'EclipseFoundation.Eclipse.Java' = @('Eclipse IDE', 'eclipse\eclipse.exe')
-        'ArduinoSA.IDE.stable' = @('Arduino IDE', 'Arduino IDE.exe')
+        'Git.Git' = @('Git Bash', 'git-bash.exe', 'cmd', 'git.exe')
+        'Microsoft.VisualStudioCode' = @('Visual Studio Code', 'Code.exe', 'bin', 'code.cmd')
+        'EclipseFoundation.Eclipse.Java' = @('Eclipse IDE', 'eclipse\eclipse.exe', 'eclipse', 'eclipse.exe')
+        'ArduinoSA.IDE.stable' = @('Arduino IDE', 'Arduino IDE.exe', '', 'Arduino IDE.exe')
     }
     if (-not $programs.ContainsKey([string]$config.package_id)) { return }
-    $packageKey = $config.package_id + '_Microsoft.Winget.Source_8wekyb3d8bbwe'
-    $hive = if ($config.scope -eq 'machine') { 'HKLM:' } else { 'HKCU:' }
-    $entry = Get-ItemProperty -LiteralPath "$hive\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$packageKey" -ErrorAction SilentlyContinue
-    # Native installers manage their own shortcuts; only repair verified WinGet portable packages.
-    if (-not $entry -or $entry.WinGetInstallerType -ne 'portable') { return }
-    if ($entry.WinGetPackageIdentifier -cne $config.package_id -or $entry.WinGetSourceIdentifier -cne 'Microsoft.Winget.Source_8wekyb3d8bbwe') { throw 'Unexpected portable package identity.' }
-    $root = if ($config.scope -eq 'machine') { Join-Path $env:ProgramFiles 'WinGet\Packages' } else { Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages' }
-    $menu = if ($config.scope -eq 'machine') { [Environment]::GetFolderPath('CommonPrograms') } else { [Environment]::GetFolderPath('Programs') }
-    if (-not $menu) { throw 'Start menu location is unavailable.' }
+    if (-not $script:installedEntry) { throw 'Verified installation entry missing.' }
     $program = $programs[[string]$config.package_id]
-    Set-StartMenuShortcut (Join-Path (Join-Path $root $packageKey) $program[1]) (Join-Path $menu ('InstallONE\' + $program[0] + '.lnk'))
+    $root = [string]$script:installedEntry.InstallLocation
+    if ($script:installedEntry.WinGetInstallerType -eq 'portable') {
+        if (-not $root) {
+            $packages = if ($config.scope -eq 'machine') { Join-Path $env:ProgramFiles 'WinGet\Packages' } else { Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages' }
+            $root = Join-Path $packages ($config.package_id + '_Microsoft.Winget.Source_8wekyb3d8bbwe')
+        }
+    } elseif ($config.package_id -eq 'EclipseFoundation.Eclipse.Java') { throw 'Unsupported Eclipse installation layout.' }
+    if (-not $root -or -not [IO.Path]::IsPathRooted($root) -or $root.StartsWith('\\')) { throw 'Verified local installation directory missing.' }
+    $commandPath = if ($program[2]) { Join-Path $root $program[2] } else { $root }
+    if (-not (Test-Path -LiteralPath (Join-Path $commandPath $program[3]) -PathType Leaf)) { throw 'Command executable missing.' }
+    Set-ApplicationAccess @(@{name=($program[0] + ' (InstallONE)');target=(Join-Path $root $program[1]);arguments=''}) @($commandPath)
 }
 
 function Send-Result($status, $version = '', $scopeVerified = $null, $reason = '') {
-    if ($config.action -eq 'install' -and $status -in @('installed', 'reused') -and $scopeVerified -eq $true) {
-        try { Set-PortableShortcut } catch { $status = 'verification_failed'; $reason = 'shortcut_failed' }
+    $launchReady = $null
+    if ($status -in @('verified', 'installed', 'reused') -and $scopeVerified -eq $true -and
+        $config.package_id -in @('Git.Git','Microsoft.VisualStudioCode','EclipseFoundation.Eclipse.Java','ArduinoSA.IDE.stable')) {
+        try { Set-ProgramAccess; $launchReady = $true } catch {
+            $launchReady = $false
+            if ($config.action -eq 'install') { $status = 'verification_failed'; $reason = 'launch_failed' }
+        }
     }
     $payload = @{status=$status; device_uuid=$actualUuid; version=$version; package_id=$config.package_id;
       scope=$config.scope; verification='package_inventory'; student_verified=$false}
     if ($scopeVerified -is [bool]) { $payload.scope_verified = $scopeVerified }
     if ($scopeVerified -eq $true -and $config.msi_release) { $payload.product_code = $config.msi_release.product_code }
+    if ($launchReady -is [bool]) { $payload.launch_ready = $launchReady }
     if ($reason) { $payload.reason = $reason }
     $payload | ConvertTo-Json -Compress
 }
@@ -87,6 +61,7 @@ function Test-InstalledVersion($package) {
         ($config.msi_release -and $package.InstalledVersion -ceq $config.msi_release.version))
 }
 function Test-InstalledScope($package) {
+    $script:installedEntry = $null
     # Requested installer scope is not evidence of the existing installation's scope.
     try {
         $metadata = $package.GetPackageVersionInfo($config.version)
@@ -124,7 +99,7 @@ function Test-InstalledScope($package) {
                 if ($entry -and $entry.DisplayVersion -ceq $inventoryVersion) {
                     if ($code -cne $portableCode -or ($entry.WinGetPackageIdentifier -ceq $config.package_id -and
                         $entry.WinGetSourceIdentifier -ceq 'Microsoft.Winget.Source_8wekyb3d8bbwe' -and
-                        $entry.WinGetInstallerType -ceq 'portable')) { return $true }
+                        $entry.WinGetInstallerType -ceq 'portable')) { $script:installedEntry = $entry; return $true }
                 }
             }
         }

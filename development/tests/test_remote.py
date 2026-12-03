@@ -30,7 +30,7 @@ class RemoteTests(unittest.TestCase):
 
     def payload(self, status='verified', **changes):
         result = dict(status=status, device_uuid=self.device['device_uuid'], version='3.14.7', example='42',
-                      pip='26.2.1', scope='remote_user', student_verified=False)
+                      pip='26.2.1', scope=self.profile['scope'], student_verified=False, launch_ready=True)
         result.update(changes)
         return result
 
@@ -55,9 +55,45 @@ class RemoteTests(unittest.TestCase):
 
     def test_response_requires_uuid_version_example_pip_scope(self):
         for changes in ({'device_uuid': str(uuid.uuid4())}, {'version': '3.12.10'}, {'example': '0'},
-                        {'pip': ''}, {'scope': 'machine'}, {'student_verified': True}):
+                        {'pip': ''}, {'scope': 'remote_user'}, {'student_verified': True}):
             self.runner.return_value = subprocess.CompletedProcess([], 0, json.dumps(self.payload(**changes)), '')
             self.assertNotEqual(self.executor.call(self.device, self.profile, 'probe')['status'], 'verified')
+
+    def test_menu_and_path_are_required_for_install_success_but_probe_can_report_repair(self):
+        for value in (False, None, 'true', 1):
+            self.runner.return_value = subprocess.CompletedProcess([], 0, json.dumps(self.payload(launch_ready=value)), '')
+            self.assertEqual(self.executor.call(self.device, self.profile, 'probe')['status'], 'verified')
+            self.assertEqual(self.executor.call(self.device, self.profile, 'install')['reason'], 'launch_failed')
+        self.executor.call = Mock(side_effect=[{'status':'ready'}, self.payload(launch_ready=False), self.payload('reused')])
+        self.assertEqual(self.executor.run(self.device, self.profile, self.emit)['status'], 'reused')
+        self.assertEqual([c.args[2] for c in self.executor.call.call_args_list], ['readiness', 'probe', 'install'])
+        self.executor.call = Mock(return_value=self.payload(launch_ready=False))
+        self.assertEqual(self.executor.reconcile(self.device, self.profile, self.emit)['reason'], 'launch_failed')
+        self.assertEqual([c.args[2] for c in self.executor.call.call_args_list], ['probe'])
+
+    def test_connection_failure_explains_transport_without_exposing_stderr(self):
+        cases = [('Connection timed out', 'connection_timeout'), ('Connection refused', 'connection_refused'),
+                 ('Connection reset by peer', 'connection_closed'), ('Connection closed', 'connection_closed'),
+                 ('No route to host', 'network_unreachable'), ('Network is unreachable', 'network_unreachable')]
+        for stderr, reason in cases:
+            with self.subTest(reason=reason, stderr=stderr):
+                self.runner.return_value = subprocess.CompletedProcess([], 255, '', stderr + '\nprivate-fixture-path')
+                result = self.executor.readiness(self.device, self.profile)
+                self.assertEqual(result['status'], 'connection_failed')
+                self.assertEqual(result['reason'], reason)
+                self.assertNotIn('미확인', result['message'])
+                self.assertNotIn('private-fixture-path', json.dumps(result))
+                self.assertEqual(self.executor.call(self.device, self.profile, 'install')['status'], 'unknown')
+
+    def test_local_ssh_launch_and_response_timeout_are_distinct(self):
+        for error, reason in ((FileNotFoundError('private-fixture-path'), 'ssh_start_failed'),
+                              (subprocess.TimeoutExpired('ssh', 45), 'response_timeout')):
+            with self.subTest(reason=reason):
+                self.runner.side_effect = error
+                result = self.executor.readiness(self.device, self.profile)
+                self.assertEqual(result['status'], 'unknown')
+                self.assertEqual(result['reason'], reason)
+                self.assertNotIn('private-fixture-path', json.dumps(result))
 
     def test_timeout_and_invalid_output_never_succeed(self):
         self.runner.side_effect = subprocess.TimeoutExpired('ssh', 45)

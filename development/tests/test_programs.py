@@ -361,7 +361,7 @@ class WingetBoundaryTests(unittest.TestCase):
 
     def payload(self, **changes):
         return {**dict(status='verified',device_uuid=self.device['device_uuid'],package_id='Git.Git',version='2.49.0',
-                     scope='machine',verification='package_inventory',scope_verified=True,student_verified=False),**changes}
+                     scope='machine',verification='package_inventory',scope_verified=True,student_verified=False,launch_ready=True),**changes}
 
     def test_winget_inventory_has_separate_verification_contract(self):
         self.runner.return_value=subprocess.CompletedProcess([],0,json.dumps(self.payload()),'')
@@ -461,7 +461,7 @@ class WingetBoundaryTests(unittest.TestCase):
             self.assertEqual(result['status'], status)
             self.assertEqual([c.args[2] for c in self.engine.call.call_args_list], ['readiness', 'probe', 'install'])
         self.engine.call = Mock(return_value={'status':'verified'})
-        self.assertEqual(self.engine.reconcile(self.device, profile, Mock())['status'], 'verified_after_review')
+        self.assertEqual(self.engine.reconcile(self.device, profile, Mock())['reason'], 'launch_failed')
         self.assertEqual([c.args[2] for c in self.engine.call.call_args_list], ['probe'])
 
     def test_eclipse_bundle_stops_on_dependency_failure_and_never_reinstalls_on_review(self):
@@ -492,7 +492,7 @@ class WingetBoundaryTests(unittest.TestCase):
                 self.assertEqual([c.args[1]['package_id'] for c in self.engine.call.call_args_list],
                                  ['EclipseAdoptium.Temurin.21.JDK'] * 3 + ['EclipseFoundation.Eclipse.Java'] * (3 if final == 'verified' else 2))
         for statuses, expected in [(('verified','verified'), 'reused'), (('verified','missing'), 'not_installed')]:
-            self.engine.call = Mock(side_effect=[{'status':s} for s in statuses])
+            self.engine.call = Mock(side_effect=[{'status':s, 'launch_ready':s == 'verified'} for s in statuses])
             result = self.engine.reconcile(self.device, profile, Mock())
             self.assertEqual(result['status'], 'verified_after_review' if expected == 'reused' else expected)
 
