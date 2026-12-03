@@ -72,7 +72,7 @@ class Preparation:
         fingerprint = key_fingerprint(config['public_key'])
         purpose = {'prepare': '새 PC 준비', 'add_controller': '관리 PC 추가', 'rotate_controller': '교체용 새 키 등록', 'revoke_controller': '관리 PC 접근권한 회수'}[config['mode']]
         ttk.Label(frame, text=f"{purpose} · 관리 PC {config['controller_ip']}\n공개키 {fingerprint}", wraplength=660).pack(anchor='w', pady=12)
-        note = 'SSH·방화벽·공개키·WinGet 설정을 변경합니다.' if config['mode'] == 'prepare' else '관리 PC 공개키·허용 주소를 변경합니다. 실행 중인 설치 작업을 먼저 마치세요.'
+        note = '처음 준비하는 PC도 사용할 수 있습니다. 기존 SSH·키를 백업하고 접속 설정을 InstallONE용으로 전환합니다.' if config['mode'] == 'prepare' else '관리 PC 공개키·허용 주소를 변경합니다. 실행 중인 설치 작업을 먼저 마치세요.'
         ttk.Label(frame, text=f'승인된 대상 PC에서 실행하세요. 관리 PC에서는 실행할 수 없습니다.\n{note}\n실패 시 일부 변경이 남을 수 있습니다.', wraplength=660).pack(anchor='w')
         row = ttk.Frame(frame)
         row.pack(fill='x', pady=12)
@@ -122,7 +122,9 @@ class Preparation:
             messagebox.showerror('입력 확인', str(exc), parent=self.root)
             return
         action = '접근권한을 회수합니다' if self.config['mode'] == 'revoke_controller' else '연결 설정을 준비합니다'
-        if not messagebox.askyesno('PC 설정 변경 승인', f'{seat}번 PC의 {action}.\n관리 PC: {self.config["controller_ip"]}\n학교 또는 VM 관리자의 승인을 받았고 표시된 공개키가 맞는지 확인했나요?\n진행 중에는 창을 닫을 수 없습니다.', parent=self.root):
+        changes = ('\n기존 SSH 설정·키·관련 방화벽을 백업하고 관리 PC 전용으로 전환합니다.\n기존 SSH 접속은 끊기며, 이전 비밀번호·키로 접속하지 못할 수 있습니다.\n학교 정책과 다른 앱 규칙은 변경하지 않습니다.'
+                   if self.config['mode'] == 'prepare' else '')
+        if not messagebox.askyesno('PC 설정 변경 승인', f'{seat}번 PC의 {action}.\n관리 PC: {self.config["controller_ip"]}{changes}\n학교 또는 VM 관리자의 승인을 받았고 표시된 공개키가 맞는지 확인했나요?\n진행 중에는 창을 닫을 수 없습니다.', parent=self.root):
             return
         self.running = True
         self.result.set('연결 준비 중…')

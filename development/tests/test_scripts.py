@@ -537,8 +537,8 @@ $ErrorActionPreference='Stop'; $tokens=$null; $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('__PATH__', [Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
 $writer=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Write-PrivateFile'},$true)
 . ([scriptblock]::Create($writer.Extent.Text))
-$condition=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.IfStatementAst] -and $node.Extent.Text.StartsWith('if (Get-Service sshd')},$true))[0]
-if (-not $condition.ElseClause) { throw 'Setup capability block missing' }
+$condition=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.IfStatementAst] -and $node.Extent.Text.StartsWith('if (-not (Get-Service sshd')},$true))[0]
+if (-not $condition.Clauses.Count) { throw 'Setup capability block missing' }
 function Add-WindowsCapability { [pscustomobject]@{RestartNeeded=$true} }
 function Test-Path { return $false }
 function Set-PrivateAcl { }
@@ -547,9 +547,9 @@ function Disable-NetFirewallRule { }
 function New-NetFirewallRule { }
 $mode='prepare'; $user='installone'; $setup=@{controller_ip='192.0.2.1'; public_key='fixture'}; $controllers=@($setup); $stamp='__TEMP__/stamp.json'; $folder='__TEMP__/ssh'
 $stopped=$false
-try { & ([scriptblock]::Create(($condition.ElseClause.Statements | ForEach-Object {$_.Extent.Text}) -join [Environment]::NewLine)) }
+try { & ([scriptblock]::Create(($condition.Clauses[0].Item2.Statements | ForEach-Object {$_.Extent.Text}) -join [Environment]::NewLine)) }
 catch { if ($_.Exception.Message -notmatch '재부팅') { throw }; $stopped=$true }
-if (-not [IO.File]::Exists($stamp) -or (Get-Content -LiteralPath $stamp -Raw | ConvertFrom-Json).controller_ip -ne '192.0.2.1') { throw 'Setup failed before the restart check' }
+if ([IO.File]::Exists($stamp)) { throw 'Restart-required setup left a completed registration stamp' }
 if (-not $stopped) { throw 'Restart requirement was silently discarded' }
 'restart requires review'
 """.replace('__PATH__', quoted).replace('__TEMP__', temporary.replace("'", "''")))
@@ -646,8 +646,9 @@ foreach ($name in @('Get-Controllers','Write-PrivateFile','Set-ControllerAccess'
     . ([scriptblock]::Create($fn.Extent.Text))
 }
 $task=@($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.TryStatementAst] })[0]
-$preflight=@($task.Body.Statements | Where-Object { $_.Extent.Text.StartsWith('$controllers =') -or $_.Extent.Text.StartsWith('$before =') -or $_.Extent.Text.StartsWith('Assert-RestrictedFirewall @((@($before.') })
-if ($preflight.Count -ne 3) { throw 'Production preflight not found' }
+$preflight=@($task.Body.Statements | Where-Object { $_.Extent.Text.StartsWith('$controllers =') -or $_.Extent.Text.StartsWith('$before =') })
+$preflightCode=(($preflight | ForEach-Object {$_.Extent.Text}) -join [Environment]::NewLine) + "`nAssert-RestrictedFirewall @((@(`$before.controller_ip) + @(`$controllers.controller_ip)) | Select-Object -Unique)"
+if ($preflight.Count -ne 2) { throw 'Production controller calculation not found' }
 function Set-PrivateAcl { }
 function Get-NetFirewallProfile { 1..3 | ForEach-Object { [pscustomobject]@{Enabled='True';DefaultInboundAction='Block'} } }
 function Get-NetFirewallRule { param($Name) if ($Name -or $script:enabled) { [pscustomobject]@{Name='InstallONE-SSH'} } }
@@ -677,7 +678,7 @@ foreach ($count in @(1,2)) {
         & $script:write $authorized ($original.public_key -join "`n") $folder
         $script:enabled=$true; $script:addresses=@($original.controller_ip); $script:failure=''
         $saved=Get-Content -Raw -LiteralPath $stamp | ConvertFrom-Json
-        . ([scriptblock]::Create(($preflight | ForEach-Object { $_.Extent.Text }) -join "`n"))
+        . ([scriptblock]::Create($preflightCode))
         $script:failure=$phase; $failed=$false
         try { Set-ControllerAccess $controllers $user $folder $stamp $setup.public_key }
         catch { if ($_.Exception.Message -ne 'simulated failure') { throw }; $failed=$true }
@@ -685,7 +686,7 @@ foreach ($count in @(1,2)) {
         $script:failure=''
         foreach ($retry in @(1,2)) {
             $saved=Get-Content -Raw -LiteralPath $stamp | ConvertFrom-Json
-            . ([scriptblock]::Create(($preflight | ForEach-Object { $_.Extent.Text }) -join "`n"))
+            . ([scriptblock]::Create($preflightCode))
             Set-ControllerAccess $controllers $user $folder $stamp $setup.public_key
         }
         $saved=Get-Content -Raw -LiteralPath $stamp | ConvertFrom-Json

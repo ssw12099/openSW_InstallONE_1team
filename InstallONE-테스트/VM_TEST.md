@@ -61,7 +61,7 @@ SSH_CREDENTIALS_JSON={"lab":{"user":"installone","identity_file":"C:/Users/OPERA
 
 Windows x64, PowerShell 5.1 이상, 고유한 장치 UUID/SSH 호스트 키, 승인된 로컬 접속 계정, 복구 지점을 준비합니다. 기존 네 VM은 인수인계 마지막 상태에서 계정 전용 Python 3.14.7이 설치되어 있었으므로 **현재 초기 상태를 다시 확인**해야 합니다.
 
-초기 접속 준비는 Windows 기본 OpenSSH Server 선택 기능과 기관이 승인한 관리 절차를 사용합니다. 새 PC는 아래 9절의 준비 도구를, 기존 SSH PC는 이 절의 수동 절차를 사용합니다. [Microsoft OpenSSH 설치 안내](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_install_firstuse)와 [공개키 관리 안내](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_keymanagement)를 기준으로 준비하세요. 기본 방화벽 규칙도 관리 호스트 주소·시험망 범위로 제한해야 합니다. 모든 네트워크에 포트를 열거나 방화벽을 끄지 마세요.
+초기 접속 준비는 Windows 기본 OpenSSH Server 선택 기능과 기관이 승인한 관리 절차를 사용합니다. 새 PC와 기본 OpenSSH를 InstallONE용으로 전환할 PC는 아래 9절의 준비 도구를, 기존 SSH 접속 방식을 유지할 PC는 이 절의 수동 절차를 사용합니다. [Microsoft OpenSSH 설치 안내](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_install_firstuse)와 [공개키 관리 안내](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_keymanagement)를 기준으로 준비하세요. 기본 방화벽 규칙도 관리 호스트 주소·시험망 범위로 제한해야 합니다. 모든 네트워크에 포트를 열거나 방화벽을 끄지 마세요.
 
 일반 사용자와 Administrators 그룹 계정의 authorized_keys 위치/ACL 차이를 공식 문서로 확인합니다. 공개키만 대상에 등록하고 개인 키는 호스트에 둡니다. VM 복제 시 UUID와 호스트 키 중복을 점검합니다. 기본 SSH 셸은 Windows 기본 cmd.exe 구성을 기준으로 검증하며 사용자 임의 셸 변경은 별도 호환성 시험이 필요합니다.
 
@@ -175,11 +175,11 @@ SQLite의 conversations, plans, jobs, results, events, locks에 대화·계획·
 
 ## 9. 새 PC 준비 도구와 시간 측정 (추가, 실제 미검증)
 
-기존 SSH VM을 덮어쓰는 도구가 아닙니다. 복구 지점을 가진 새 Windows x64 테스트 VM 한 대부터 검증한 뒤 네 대로 확대하세요. 대상에는 영문 이름의 로컬 관리자 계정, Windows Update/PSGallery/WinGet 접근, 관리 PC로 가는 네트워크가 필요합니다. 기관 정책으로 제한된 환경에서는 담당자의 준비가 필요합니다.
+준비 기록·OpenSSH·WinGet이 없는 Windows x64 PC에서 시작합니다. 기존 Windows 기본 SSH가 있는 PC는 설정·키·관련 규칙을 백업하고 InstallONE용으로 전환합니다. 복구 지점을 가진 테스트 VM 한 대부터 검증한 뒤 네 대로 확대하세요. 대상에는 영문 이름의 로컬 관리자 계정, Windows Update/PSGallery/WinGet 접근, 관리 PC로 가는 네트워크가 필요합니다. 기관 정책으로 제한된 환경에서는 담당자의 준비가 필요합니다. 대상 PC의 로컬 화면에서 실행하며 기존 SSH 접속은 끊깁니다.
 
 1. 관리 EXE 실행 창에서 실제 운영 → 연결 준비·접근키 → 새 키 만들기 → 새 실습실 PC 준비 → 관리 PC IPv4 선택 → 준비 도구 ZIP 저장 순서로 진행합니다. 소스 GUI는 `desktop.py`로 실행합니다. 관리 PC 주소와 대상 IP는 고정 또는 DHCP 예약으로 유지합니다. ZIP에는 공개키만 있으며 개인 키는 EXE 데이터 폴더(소스 실행은 development)의 `runtime/connections`에 남습니다. 실제 준비 도구를 배포하기 전 이 구조와 ACL을 확인하세요.
 2. 대상 VM에 ZIP을 옮겨 압축 해제하고 InstallONE-PC-Setup.exe를 관리자 권한으로 실행합니다. 이 파일은 대상 VM에서만 실행합니다. 관리 PC와 IP가 같으면 거절하며, 좌석 번호와 화면의 변경 승인을 받습니다. OpenSSH 기능·관리 주소만 허용한 22번 규칙·공개키·WinGet 모듈을 준비합니다. WinGet 자체가 없으면 Microsoft의 Repair-WinGetPackageManager를 호출합니다. 다운로드 지연/정책/UAC/재부팅 조건은 별도 기록합니다.
-3. 기존 sshd가 있고 도구가 만든 준비 기록이 없으면 중단해야 합니다. 신규 도구가 이미 완료된 VM에서는 같은 관리 키/주소만 재실행을 허용합니다. 실패 시 부분 설정을 자동 롤백하지 않습니다. VM 체크포인트를 보존하고 실제 변경된 서비스·방화벽·설정 파일을 확인하세요. 광범위한 기존 방화벽 규칙/GPO는 별도 점검 대상입니다.
+3. 기존 sshd가 있고 준비 기록이 없어도 사전 점검·백업을 거쳐 처음 준비해야 합니다. 로컬 TCP 22 전용 OpenSSH/InstallONE 규칙만 비활성화하고 관리 PC 주소로 제한합니다. 학교 GPO·일반 규칙·비표준 SSH는 변경 전 중단해야 합니다. 신규 도구가 이미 완료된 VM에서는 같은 관리 키/주소만 재실행을 허용합니다. 전환 중 처리 가능한 오류에는 SSH 파일·권한·관련 규칙·서비스의 복원과 재시도를 확인합니다. 설치한 Windows 기능과 WinGet은 유지됩니다. 강제 종료·전원 손실은 자동 복원 검증 범위 밖이며 [운영 안내](OPERATIONS.md)의 보호된 백업과 로컬 복원을 사용합니다.
 4. VM 옆에 생성된 pc-번호.json을 USB로 직접 회수합니다. 등록 파일의 공개 호스트 키가 VM 콘솔 값과 같은지 확인한 뒤 UI의 신뢰 체크로 일괄 등록합니다. 인터넷에서 받은 미확인 파일을 가져오지 않습니다. UUID/주소/좌석 중복은 일괄 실패, 이미 등록된 UUID의 호스트 키/주소 변경은 차단되어야 합니다.
 5. 전체 연결 확인을 누르면 네 대씩 점검합니다. 이후 재시작·다음 수업에서는 다시 파일을 가져오거나 연결 정보를 입력하지 않아야 합니다. 준비 기록/등록은 연결 성공을 보장하지 않으므로 실제 SSH 키 인증과 UUID 결과를 확인하세요.
 
@@ -290,3 +290,11 @@ PC01의 `Microsoft.AAD.BrokerPlugin...S-1-5-18-In-Allow-ServerCapability` 규칙
 ActiveStore 출처가 Local/PersistentStore인 경우에만 정확한 규칙 ID로 원본을 읽어 특정 패키지 이름 조건을 확인합니다. 규칙명 유사성으로 제외하지 않으며 GPO·동적 규칙에 로컬 원본을 대신 적용하지 않습니다. 조회 실패·누락·중복·잘못된 패키지 이름은 예외 처리하지 않습니다. Package SID를 보는 기존 검사와 프로그램·서비스·주소 검사는 유지합니다. 패키지 이름은 [Windows 방화벽 규칙 사양](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fasp/8c008258-166d-46d4-9090-f2ffaa01be4b)에도 별도 조건으로 정의되어 있습니다.
 
 관련 회귀 25개가 통과했으며 그중 방화벽 조건 34개 조합에 일반 광역 SSH 거부·관리 PC 주소 허용·패키지 조건 누락·로컬 규칙과 GPO의 혼동 방지가 포함됩니다. 관리 PC의 실제 해당 앱 규칙을 읽는 검사도 통과했으며 방화벽을 변경하지 않았습니다. 수정 EXE로 VM 준비를 끝까지 완료하는 검증은 사용자 시연에서 이어갑니다.
+
+### 2026-12-03 준비 기록 없는 PC와 기존 SSH 전환
+
+사용자 제공 VM1 진단에는 준비 기록 없이 기본 sshd가 실행 중이고, `OpenSSH-Server-In-TCP`, 이전 `InstallONE-SSH-HostOnly`, 현재 관리 주소용 규칙이 함께 있었습니다. 이 상태와 OpenSSH·WinGet 모듈이 없는 초기 상태를 모두 준비 시작점으로 처리합니다. 현재 테스트는 VM1을 실제 변경한 결과가 아닙니다.
+
+새 회귀 6개 묶음은 격리된 31회 실행으로 최초 등록, 비활성 서비스, 모듈 준비, 학교 정책/다른 규칙/서비스 충돌 거부, 재부팅 대기, 방화벽·서비스·SSH 정책·결과 파일 저장 실패, 복원·재시도·반복 실행, 수동 복원과 잘못된 백업 거부를 검사했습니다. 임시 파일의 실제 소유자·접근권한·보호 상태와 백업 ACL을 비교했습니다. Windows가 복원한 DACL에 붙이는 AutoInherited 메타데이터 플래그만 비교에서 정규화하며 실제 접근 항목·소유자·상속 보호는 비교합니다. OS 기능·방화벽·서비스·WinGet 명령은 모의 함수이므로 실제 학교 정책과 다운로드 성공을 보장하지 않습니다.
+
+실습실에서는 **최신 브랜치 ZIP → 새 관리 EXE → 대상 준비 ZIP 다시 저장 → 대상 PC 로컬 실행 → 새 JSON 등록 → 전체 연결 확인** 순서로 검증합니다. 기존 준비 ZIP은 갱신되지 않습니다. 처음 한 대에서 연결·설치·학생 계정 사용을 확인한 뒤 나머지 좌석으로 확대하세요. 오류가 발생하면 원래 오류와 자동 복원 결과가 함께 표시되는지 확인합니다.

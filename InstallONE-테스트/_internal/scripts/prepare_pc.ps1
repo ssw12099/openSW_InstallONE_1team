@@ -1,23 +1,32 @@
 ﻿# User-run onboarding for an approved lab PC, never the controller.
 $ErrorActionPreference = 'Stop'
-function Set-PrivateAcl([string]$Path) {
+function Assert-TrustedPath([string]$Path) {
     $item = Get-Item -LiteralPath $Path -Force
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw '보호할 경로에 링크를 사용할 수 없습니다.' }
     $owner = (Get-Acl -LiteralPath $Path).GetOwner([Security.Principal.SecurityIdentifier]).Value
     $trustedOwners = @('S-1-5-18', 'S-1-5-32-544', [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
     if ($owner -notin $trustedOwners) { throw "신뢰할 수 없는 파일 소유자입니다. 관리자 확인이 필요합니다: $Path" }
+}
+function Set-PrivateAcl([string]$Path) {
+    Assert-TrustedPath $Path
+    $item = Get-Item -LiteralPath $Path -Force
     $acl = if ($item.PSIsContainer) { New-Object Security.AccessControl.DirectorySecurity } else { New-Object Security.AccessControl.FileSecurity }
     $inherit = if ($item.PSIsContainer) { 'OICI' } else { '' }
     $acl.SetSecurityDescriptorSddlForm("D:P(A;$inherit;FA;;;SY)(A;$inherit;FA;;;BA)")
     Set-Acl -LiteralPath $Path -AclObject $acl
 }
-function Assert-RestrictedFirewall([string[]]$Controllers) {
+function Assert-RestrictedFirewall([string[]]$Controllers, [switch]$FirstPreparation) {
     $allowed = @($Controllers | ForEach-Object { $_; "$_/32" })
+    $issues = @()
+    $replace = @()
     $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore)
     if ($profiles.Count -ne 3 -or @($profiles | Where-Object { $_.Enabled -ne 'True' -or $_.DefaultInboundAction -ne 'Block' }).Count) {
-        throw '적용 중인 모든 방화벽 프로필이 켜져 있고 기본 인바운드 차단이어야 합니다. 관리자에게 정책 확인을 요청하세요.'
+        $issues += '적용 중인 모든 방화벽 프로필이 켜져 있고 기본 인바운드 차단이어야 합니다.'
     }
-    foreach ($rule in @(Get-NetFirewallRule -PolicyStore ActiveStore -TracePolicyStore -Enabled True -Direction Inbound -Action Allow)) {
+    if (@($profiles | Where-Object { $_.AllowInboundRules -eq 'False' -or $_.AllowLocalFirewallRules -eq 'False' }).Count) {
+        $issues += '학교 방화벽 정책이 인바운드 또는 로컬 규칙을 허용하지 않습니다.'
+    }
+    foreach ($rule in @(Get-NetFirewallRule -PolicyStore ActiveStore -TracePolicyStore -Enabled True -Direction Inbound)) {
         $port = $rule | Get-NetFirewallPortFilter
         if ([string]$port.Protocol -notin @('TCP','6','Any','256')) { continue }
         $includesSsh = $false
@@ -44,10 +53,23 @@ function Assert-RestrictedFirewall([string[]]$Controllers) {
         if ($program -ne 'Any' -and $program -ine (Join-Path $env:WINDIR 'System32\OpenSSH\sshd.exe')) { continue }
         if ($service -notin @('Any','sshd')) { continue }
         $remote = @(($rule | Get-NetFirewallAddressFilter).RemoteAddress)
+        if ($rule.Action -eq 'Block') {
+            $issues += "SSH 차단 규칙을 확인해야 합니다: $($rule.Name) (주소: $($remote -join ', '), 출처: $($rule.PolicyStoreSource))."
+            continue
+        }
+        # Adopt only local rules dedicated to TCP/22, never general port ranges or GPO rules.
+        if ($FirstPreparation -and $rule.PolicyStoreSourceType -eq 'Local' -and $rule.PolicyStoreSource -eq 'PersistentStore' -and
+            [string]$port.Protocol -in @('TCP','6') -and @($port.LocalPort).Count -eq 1 -and [string]$port.LocalPort -eq '22' -and
+            ($rule.Name -eq 'OpenSSH-Server-In-TCP' -or $rule.Name -eq 'InstallONE-SSH' -or $rule.Name -like 'InstallONE-SSH-*')) {
+            $replace += [string]$rule.Name
+            continue
+        }
         if (-not $remote.Count -or @($remote | Where-Object { $_ -notin $allowed }).Count) {
-            throw "관리 PC 외에도 SSH를 허용하는 규칙이 있습니다: $($rule.Name). 이 규칙을 만든 관리자에게 범위 수정을 요청하세요. 다른 서비스 규칙은 자동 삭제하지 않습니다."
+            $issues += "관리 PC 외에도 SSH를 허용하는 규칙이 있습니다: $($rule.Name) (주소: $($remote -join ', '), 출처: $($rule.PolicyStoreSource))."
         }
     }
+    if ($issues.Count) { throw ('방화벽 사전 점검: ' + ($issues -join ' / ') + ' 학교 정책과 다른 서비스 규칙은 자동 변경하지 않습니다.') }
+    $replace
 }
 function Assert-SshPolicy([string[]]$Effective, [string]$User) {
     $policy = @{}
@@ -112,6 +134,120 @@ function Write-PrivateFile([string]$Path, [string]$Content, [string]$Folder) {
         if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged }
     }
 }
+function Get-PreparationFiles {
+    'ssh/sshd_config'; 'ssh/administrators_authorized_keys'; 'ssh/installone_authorized_keys'; 'InstallONE-setup.json'
+    if (Test-Path -LiteralPath "$env:ProgramData\ssh") {
+        Assert-TrustedPath "$env:ProgramData\ssh"
+        Get-ChildItem -LiteralPath "$env:ProgramData\ssh" -Filter 'ssh_host_*' -Force |
+            Where-Object { $_.Name -match '^ssh_host_[a-z0-9]+_key(\.pub)?$' } | ForEach-Object { 'ssh/' + $_.Name }
+    }
+}
+function Save-PreparationState([string[]]$Rules) {
+    $root = Join-Path $env:ProgramData 'InstallONE-setup-backups'
+    foreach ($directory in @($root, (Join-Path $root ((Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N'))))) {
+        if (Test-Path -LiteralPath $directory) { Assert-TrustedPath $directory }
+        [IO.Directory]::CreateDirectory($directory) | Out-Null
+        Set-PrivateAcl $directory
+    }
+    $backup = $directory
+    $files = @(foreach ($name in Get-PreparationFiles) {
+        $path = Join-Path $env:ProgramData $name
+        $exists = Test-Path -LiteralPath $path
+        $content = $null; $sddl = $null
+        if ($exists) {
+            Assert-TrustedPath $path
+            if ((Get-Item -LiteralPath $path).Length -gt 2MB) { throw "백업 대상이 너무 큽니다: $path" }
+            $content = [Convert]::ToBase64String([IO.File]::ReadAllBytes($path))
+            $sddl = (Get-Acl -LiteralPath $path).Sddl
+        }
+        @{name=$name; existed=$exists; content=$content; sddl=$sddl}
+    })
+    $rulesBefore = @(Get-NetFirewallRule -PolicyStore PersistentStore | Where-Object { $_.Name -in @($Rules + 'InstallONE-SSH') } | ForEach-Object {
+        $port = $_ | Get-NetFirewallPortFilter
+        $app = $_ | Get-NetFirewallApplicationFilter
+        $service = $_ | Get-NetFirewallServiceFilter
+        $address = $_ | Get-NetFirewallAddressFilter
+        @{name=[string]$_.Name; enabled=[string]$_.Enabled; direction=[string]$_.Direction; action=[string]$_.Action;
+          profile=[string]$_.Profile; protocol=[string]$port.Protocol; local_port=@($port.LocalPort);
+          remote_address=@($address.RemoteAddress); program=[string]$app.Program; service=[string]$service.Service}
+    })
+    $serviceBefore = Get-CimInstance Win32_Service -Filter "Name='sshd'"
+    $folder = Join-Path $env:ProgramData 'ssh'
+    $state = @{version=1; computer=$env:COMPUTERNAME; root=[IO.Path]::GetFullPath($env:ProgramData); files=$files; rules=$rulesBefore;
+        folder_sddl=$(if (Test-Path -LiteralPath $folder) { (Get-Acl -LiteralPath $folder).Sddl } else { $null });
+        service_state=$(if ($serviceBefore) { [string]$serviceBefore.State } else { 'Absent' });
+        service_start=$(if ($serviceBefore) { [string]$serviceBefore.StartMode } else { 'Manual' })}
+    Write-PrivateFile (Join-Path $backup 'state.json') ($state | ConvertTo-Json -Depth 6) $backup
+    return $backup
+}
+function Restore-PreparationState([string]$Backup) {
+    $backupRoot = [IO.Path]::GetFullPath((Join-Path $env:ProgramData 'InstallONE-setup-backups'))
+    $Backup = [IO.Path]::GetFullPath($Backup).TrimEnd('\')
+    if ([IO.Path]::GetDirectoryName($Backup) -ine $backupRoot) { throw '이 PC의 InstallONE 백업 폴더만 복원할 수 있습니다.' }
+    foreach ($path in @($env:ProgramData, $backupRoot, $Backup, (Join-Path $Backup 'state.json'))) { Assert-TrustedPath $path }
+    $state = Get-Content -LiteralPath (Join-Path $Backup 'state.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($state.version -ne 1 -or $state.computer -cne $env:COMPUTERNAME -or $state.root -ine [IO.Path]::GetFullPath($env:ProgramData)) { throw '이 PC에서 만든 백업이 아닙니다.' }
+    $names = @($state.files.name)
+    if ($names.Count -gt 32 -or @($names | Select-Object -Unique).Count -ne $names.Count -or
+        @('ssh/sshd_config','ssh/administrators_authorized_keys','ssh/installone_authorized_keys','InstallONE-setup.json' | Where-Object { $_ -notin $names }).Count) { throw '백업 파일 목록이 올바르지 않습니다.' }
+    $folder = Join-Path $env:ProgramData 'ssh'
+    if (Test-Path -LiteralPath $folder) { Assert-TrustedPath $folder }
+    $startup = @{Auto='Automatic'; Manual='Manual'; Disabled='Disabled'}[[string]$state.service_start]
+    if (-not $startup -or $state.service_state -notin @('Running','Stopped','Absent')) { throw 'SSH 서비스 상태 백업이 올바르지 않습니다.' }
+    if ($state.folder_sddl) { $null = [Security.AccessControl.RawSecurityDescriptor]::new($state.folder_sddl) }
+    foreach ($entry in $state.files) {
+        if ($entry.name -notin @('ssh/sshd_config','ssh/administrators_authorized_keys','ssh/installone_authorized_keys','InstallONE-setup.json') -and
+            $entry.name -cnotmatch '^ssh/ssh_host_[a-z0-9]+_key(\.pub)?$') { throw '허용되지 않은 백업 경로입니다.' }
+        $path = Join-Path $env:ProgramData $entry.name
+        if (Test-Path -LiteralPath $path) { Assert-TrustedPath $path }
+        if ($entry.existed) { $null = [Convert]::FromBase64String($entry.content); $null = [Security.AccessControl.RawSecurityDescriptor]::new($entry.sddl) }
+    }
+    foreach ($entry in $state.rules) {
+        if ($entry.name -ne 'OpenSSH-Server-In-TCP' -and $entry.name -ne 'InstallONE-SSH' -and $entry.name -notlike 'InstallONE-SSH-*') { throw '허용되지 않은 방화벽 백업입니다.' }
+    }
+    $serviceNow = Get-CimInstance Win32_Service -Filter "Name='sshd'"
+    if ($serviceNow -and ($serviceNow.PathName.Trim('"') -ine (Join-Path $env:WINDIR 'System32\OpenSSH\sshd.exe') -or $serviceNow.StartName -ne 'LocalSystem')) { throw 'SSH 서비스가 변경되어 자동 복원할 수 없습니다.' }
+    if ($serviceNow -and $serviceNow.State -ne 'Stopped') { Stop-Service sshd }
+    foreach ($entry in $state.files) {
+        $path = Join-Path $env:ProgramData $entry.name
+        if ($entry.existed) {
+            $parent = Split-Path -Parent $path
+            [IO.Directory]::CreateDirectory($parent) | Out-Null
+            $temporary = Join-Path $Backup ([guid]::NewGuid().ToString('N') + '.tmp')
+            try {
+                $exists = Test-Path -LiteralPath $path
+                if (-not $exists -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -cne $entry.content) {
+                    [IO.File]::WriteAllBytes($temporary, [Convert]::FromBase64String($entry.content))
+                    Set-PrivateAcl $temporary
+                    if ($exists) { [IO.File]::Replace($temporary, $path, [NullString]::Value) }
+                    else { [IO.File]::Move($temporary, $path) }
+                }
+                $acl = Get-Acl -LiteralPath $path
+                if ($acl.Sddl -cne $entry.sddl) {
+                    $acl.SetSecurityDescriptorSddlForm($entry.sddl)
+                    Set-Acl -LiteralPath $path -AclObject $acl
+                }
+            } finally { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary } }
+        } elseif ($entry.name -in @('ssh/sshd_config','ssh/installone_authorized_keys','InstallONE-setup.json') -and (Test-Path -LiteralPath $path)) { Remove-Item -LiteralPath $path }
+    }
+    if ($state.folder_sddl -and (Test-Path -LiteralPath $folder)) {
+        $acl = Get-Acl -LiteralPath $folder
+        $acl.SetSecurityDescriptorSddlForm($state.folder_sddl)
+        Set-Acl -LiteralPath $folder -AclObject $acl
+    }
+    if ('InstallONE-SSH' -notin @($state.rules.name)) {
+        Get-NetFirewallRule -PolicyStore PersistentStore -Name 'InstallONE-SSH' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+    }
+    foreach ($entry in $state.rules) {
+        if ($entry.name -eq 'InstallONE-SSH') {
+            Set-NetFirewallRule -PolicyStore PersistentStore -Name $entry.name -Enabled $entry.enabled -Direction $entry.direction -Action $entry.action -Profile $entry.profile -Protocol $entry.protocol -LocalPort $entry.local_port -RemoteAddress $entry.remote_address -Program $entry.program -Service $entry.service
+        } else { Set-NetFirewallRule -PolicyStore PersistentStore -Name $entry.name -Enabled $entry.enabled }
+    }
+    if ($serviceNow) {
+        if ($state.service_state -eq 'Running') { Set-Service sshd -StartupType Manual; Start-Service sshd }
+        Set-Service sshd -StartupType $startup
+    }
+}
 function Set-ControllerAccess($Controllers, [string]$User, [string]$Folder, [string]$Stamp, [string]$RemoveKey='') {
     $authorized = Join-Path $Folder 'installone_authorized_keys'
     $keys = @($Controllers.public_key | Select-Object -Unique)
@@ -133,9 +269,9 @@ function Set-ControllerAccess($Controllers, [string]$User, [string]$Folder, [str
         return
     }
     if (Get-NetFirewallRule -Name 'InstallONE-SSH' -ErrorAction SilentlyContinue) {
-        Set-NetFirewallRule -Name 'InstallONE-SSH' -Enabled True -Direction Inbound -Action Allow -Protocol TCP -LocalPort 22 -RemoteAddress $ips -Profile Any
+        Set-NetFirewallRule -Name 'InstallONE-SSH' -Enabled True -Direction Inbound -Action Allow -Protocol TCP -LocalPort 22 -RemoteAddress $ips -Profile Any -Program (Join-Path $env:WINDIR 'System32\OpenSSH\sshd.exe') -Service sshd
     } else {
-        New-NetFirewallRule -Name 'InstallONE-SSH' -DisplayName 'InstallONE management PCs' -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 -RemoteAddress $ips -Profile Any | Out-Null
+        New-NetFirewallRule -Name 'InstallONE-SSH' -DisplayName 'InstallONE management PCs' -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 -RemoteAddress $ips -Profile Any -Program (Join-Path $env:WINDIR 'System32\OpenSSH\sshd.exe') -Service sshd | Out-Null
     }
     Assert-RestrictedFirewall $ips
     # Keep the previous stamp until success so retries still allow the old firewall scope.
@@ -143,11 +279,25 @@ function Set-ControllerAccess($Controllers, [string]$User, [string]$Folder, [str
 }
 $setupMutex = $null
 $ownsMutex = $false
+$backup = $null
+$rollbackNeeded = $false
+$originalTls = [Net.ServicePointManager]::SecurityProtocol
 try {
-    $addresses = @(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notmatch '^(127\.|169\.254\.)' })
-    if ($setup.controller_ip -in $addresses.IPAddress) { throw '관리 PC에서는 실행할 수 없습니다.' }
     $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     if (-not $isAdmin) { throw '대상 PC 준비 도구를 관리자 권한으로 실행하세요.' }
+    if ($env:SSH_CONNECTION) { throw 'SSH 연결을 종료하고 대상 PC의 로컬 화면에서 실행하세요. 준비 중 SSH 서비스가 재시작됩니다.' }
+    $setupMutex = [Threading.Mutex]::new($false, 'Global\InstallONE-PC-Setup')
+    try { $ownsMutex = $setupMutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $ownsMutex = $true }
+    if (-not $ownsMutex) { throw '다른 준비 도구가 실행 중입니다. 완료된 뒤 다시 실행하세요.' }
+    if ($args.Count) {
+        if ($args.Count -ne 2 -or $args[0] -ne '-RestoreBackup') { throw '복원 명령: prepare_pc.ps1 -RestoreBackup <백업 폴더>' }
+        Restore-PreparationState $args[1]
+        Write-Host 'SSH 설정·키·방화벽·서비스를 백업 시점으로 복원했습니다.'
+        exit 0
+    }
+    if (-not [Environment]::Is64BitOperatingSystem -or -not [Environment]::Is64BitProcess) { throw '64비트 Windows PowerShell에서 실행하세요.' }
+    $addresses = @(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notmatch '^(127\.|169\.254\.)' })
+    if ($setup.controller_ip -in $addresses.IPAddress) { throw '관리 PC에서는 실행할 수 없습니다.' }
     $user = [Environment]::UserName
     if ($user -notmatch '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$') { throw '영문 이름의 로컬 관리 계정이 필요합니다.' }
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent().Name
@@ -169,7 +319,7 @@ try {
         Write-Host '기존에 준비한 Windows 계정으로 실행해야 합니다. SSH 설정과 WinGet은 변경하지 않습니다.'
     } else {
         Write-Host 'OpenSSH 연결 기능, 공개키 로그인, 관리 PC만 허용하는 방화벽 규칙, WinGet 모듈을 준비합니다.'
-        Write-Host '개별 프로그램을 설치하지 않습니다. 다른 도구로 설정한 SSH는 수동 연결을 사용하세요.'
+        Write-Host '기존 SSH 설정·키·관련 방화벽 규칙을 백업하고 InstallONE용으로 전환합니다. 기존 SSH 접속 방식은 바뀔 수 있습니다.'
     }
     while ($true) {
         if ($setup.approved -eq $true) { break }
@@ -184,47 +334,79 @@ try {
     $stamp = Join-Path $env:ProgramData 'InstallONE-setup.json'
     $folder = Join-Path $env:ProgramData 'ssh'
     $sshdConfig = Join-Path $folder 'sshd_config'
-    $setupMutex = [Threading.Mutex]::new($false, 'Global\InstallONE-PC-Setup')
-    try { $ownsMutex = $setupMutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $ownsMutex = $true }
-    if (-not $ownsMutex) { throw '다른 준비 도구가 실행 중입니다. 완료된 뒤 다시 실행하세요.' }
     $saved = $null
     if (Test-Path -LiteralPath $stamp) {
-        Set-PrivateAcl $stamp
+        Assert-TrustedPath $stamp
         $saved = Get-Content -LiteralPath $stamp -Raw | ConvertFrom-Json
     }
     $controllers = @(Get-Controllers $saved $setup.controller_ip $setup.public_key $user $mode $setup.previous_public_key)
     $before = if ($saved -and $null -ne $saved.controllers) { @($saved.controllers) } elseif ($saved) { @($saved) } else { @() }
-    Assert-RestrictedFirewall @((@($before.controller_ip) + @($controllers.controller_ip)) | Select-Object -Unique)
-    if (Get-Service sshd -ErrorAction SilentlyContinue) {
-        if (-not $saved) { throw '기존 SSH 설정을 보호하기 위해 중단했습니다. 수동 연결 절차를 사용하세요.' }
-    } else {
+    $issues = @()
+    $legacyRules = @()
+    try {
+        $legacyRules = @(Assert-RestrictedFirewall @((@($before.controller_ip) + @($controllers.controller_ip)) | Select-Object -Unique) -FirstPreparation:($mode -eq 'prepare' -and -not $saved))
+    } catch { $issues += $_.Exception.Message }
+    foreach ($path in @($env:ProgramData, $folder, (Join-Path $env:ProgramData 'InstallONE-setup-backups')) + @(Get-PreparationFiles | ForEach-Object { Join-Path $env:ProgramData $_ })) {
+        if (Test-Path -LiteralPath $path) {
+            try { Assert-TrustedPath $path } catch { $issues += $_.Exception.Message }
+        }
+    }
+    $sshRoot = Join-Path $env:WINDIR 'System32\OpenSSH'
+    $sshd = Join-Path $sshRoot 'sshd.exe'
+    $serviceConfig = Get-CimInstance Win32_Service -Filter "Name='sshd'"
+    if ($serviceConfig -and ($serviceConfig.PathName.Trim('"') -ine $sshd -or $serviceConfig.StartName -ne 'LocalSystem')) {
+        $issues += 'SSH 서비스 실행 경로 또는 계정이 Windows 기본 OpenSSH와 다릅니다.'
+    }
+    if ($mode -ne 'prepare' -and (-not $serviceConfig -or $serviceConfig.State -ne 'Running')) { $issues += 'SSH 서비스가 실행 중이어야 접근권한을 변경할 수 있습니다.' }
+    $ownedRule = @(Get-NetFirewallRule -PolicyStore PersistentStore | Where-Object Name -eq 'InstallONE-SSH')
+    foreach ($rule in $ownedRule) {
+        $port = $rule | Get-NetFirewallPortFilter
+        $app = $rule | Get-NetFirewallApplicationFilter
+        $ruleService = [string]($rule | Get-NetFirewallServiceFilter).Service
+        if ([string]$port.Protocol -notin @('TCP','6') -or @($port.LocalPort).Count -ne 1 -or [string]$port.LocalPort -ne '22' -or
+            ([Environment]::ExpandEnvironmentVariables([string]$app.Program) -notin @('Any',$sshd)) -or $ruleService -notin @('Any','sshd') -or $rule.Action -ne 'Allow') {
+            $issues += 'InstallONE-SSH 이름을 다른 용도로 사용하는 규칙이 있습니다. 자동으로 덮어쓰지 않습니다.'
+        }
+    }
+    if ($mode -eq 'prepare' -and ((Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or
+        (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') -or
+        (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue).PendingFileRenameOperations)) {
+        $issues += 'Windows 재부팅 대기 상태입니다. 재부팅 후 처음 준비를 다시 실행하세요.'
+    }
+    if ($issues.Count) { throw ('변경 전 사전 점검: ' + (($issues | Select-Object -Unique) -join ' / ')) }
+    if ($mode -eq 'prepare') {
+        $backup = Save-PreparationState $legacyRules
+        Write-Host "실행 전 SSH·키·방화벽 백업: $backup"
+        Write-Host ('전환할 로컬 SSH 규칙: ' + $(if ($legacyRules.Count) { $legacyRules -join ', ' } else { '없음' }))
+        [Net.ServicePointManager]::SecurityProtocol = $originalTls -bor [Net.SecurityProtocolType]::Tls12
+        Write-Host 'WinGet 실행 환경을 먼저 확인합니다. 이 단계가 실패하면 SSH 설정은 변경하지 않습니다.'
+        if (-not (Get-Module -ListAvailable Microsoft.WinGet.Client)) {
+            Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force | Out-Null
+            Install-Module Microsoft.WinGet.Client -Repository PSGallery -Scope AllUsers -Force
+        }
+        Import-Module Microsoft.WinGet.Client
+        try { Get-WinGetVersion | Out-Null } catch { Repair-WinGetPackageManager -AllUsers | Out-Null }
+        Get-WinGetVersion | Out-Null
+        $rollbackNeeded = $true
+        if ($serviceConfig -and $serviceConfig.State -ne 'Stopped') { Stop-Service sshd }
+    }
+    if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) {
         if ($mode -ne 'prepare') { throw 'SSH 서비스가 없습니다. 기존 연결 상태를 먼저 확인하세요.' }
-        if (Test-Path -LiteralPath $folder) { throw '이전 SSH 폴더가 남아 있습니다. 기존 키와 설정을 관리자에게 확인받은 뒤 진행하세요.' }
         $capability = Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
         Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue | Disable-NetFirewallRule
-        [IO.Directory]::CreateDirectory($folder) | Out-Null
-        Set-PrivateAcl $folder
-        $initialState = @{user=$user; controller_ip=$controllers[0].controller_ip; public_key=$controllers[0].public_key; controllers=@($controllers)}
-        Write-PrivateFile $stamp ($initialState | ConvertTo-Json -Depth 4) $folder
         if ($capability.RestartNeeded) { throw 'Windows 기능 준비에 재부팅이 필요합니다. 자동 재부팅하지 않습니다. 관리자가 확인한 뒤 준비 도구를 다시 실행하세요.' }
     }
     [IO.Directory]::CreateDirectory($folder) | Out-Null
     Set-PrivateAcl $folder
-    Set-PrivateAcl $stamp
-    $sshRoot = Join-Path $env:WINDIR 'System32\OpenSSH'
-    $sshd = Join-Path $sshRoot 'sshd.exe'
+    if (Test-Path -LiteralPath $stamp) { Set-PrivateAcl $stamp }
     $serviceConfig = Get-CimInstance Win32_Service -Filter "Name='sshd'"
-    if ($serviceConfig.PathName.Trim('"') -ine $sshd -or $serviceConfig.StartName -ne 'LocalSystem') { throw 'SSH 서비스 실행 경로 또는 계정이 기본 설정과 다릅니다. 관리자 확인이 필요합니다.' }
-    if ($mode -ne 'prepare' -and (Get-Service sshd).Status -ne 'Running') { throw 'SSH 서비스가 실행 중이어야 접근권한을 변경할 수 있습니다.' }
+    if (-not $serviceConfig -or $serviceConfig.PathName.Trim('"') -ine $sshd -or $serviceConfig.StartName -ne 'LocalSystem') { throw 'SSH 서비스 실행 경로 또는 계정이 기본 설정과 다릅니다. 관리자 확인이 필요합니다.' }
     if ($mode -eq 'prepare') {
-        if (Test-Path -LiteralPath $sshdConfig) { Set-PrivateAcl $sshdConfig }
-        if ((Test-Path -LiteralPath $sshdConfig) -and -not (Test-Path -LiteralPath ($sshdConfig + '.installone-backup'))) {
-            Copy-Item -LiteralPath $sshdConfig -Destination ($sshdConfig + '.installone-backup')
-        }
-        @('Port 22', 'PubkeyAuthentication yes', 'PasswordAuthentication no', 'AuthenticationMethods publickey',
+        foreach ($name in $legacyRules) { Set-NetFirewallRule -PolicyStore PersistentStore -Name $name -Enabled False }
+        $configuration = @('Port 22', 'PubkeyAuthentication yes', 'PasswordAuthentication no', 'AuthenticationMethods publickey',
           ('AllowUsers ' + $user.ToLowerInvariant()), 'AuthorizedKeysFile __PROGRAMDATA__/ssh/installone_authorized_keys',
-          'AllowTcpForwarding no', 'AllowAgentForwarding no', 'PermitTunnel no') | Set-Content -LiteralPath $sshdConfig -Encoding ascii
-        Set-PrivateAcl $sshdConfig
+          'AllowTcpForwarding no', 'AllowAgentForwarding no', 'PermitTunnel no') -join "`n"
+        Write-PrivateFile $sshdConfig ($configuration + "`n") $folder
         & (Join-Path $sshRoot 'ssh-keygen.exe') -A
         if ($LASTEXITCODE -ne 0) { throw 'SSH 호스트 키 생성 실패' }
         Get-ChildItem -LiteralPath $folder -Filter 'ssh_host_*_key' | ForEach-Object { Set-PrivateAcl $_.FullName }
@@ -239,15 +421,8 @@ try {
     $removeKey = if ($mode -eq 'revoke_controller') { $setup.public_key } else { '' }
     Set-ControllerAccess $controllers $user $folder $stamp $removeKey
     if ($mode -eq 'prepare') {
-        Restart-Service sshd
         Set-Service sshd -StartupType Automatic
-        if (-not (Get-Module -ListAvailable Microsoft.WinGet.Client)) {
-            Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force | Out-Null
-            Install-Module Microsoft.WinGet.Client -Repository PSGallery -Scope AllUsers -Force
-        }
-        Import-Module Microsoft.WinGet.Client
-        try { Get-WinGetVersion | Out-Null } catch { Repair-WinGetPackageManager -AllUsers | Out-Null }
-        Get-WinGetVersion | Out-Null
+        Start-Service sshd
     }
     Assert-RestrictedFirewall @($controllers.controller_ip)
     if ((Get-Service sshd).Status -ne 'Running') { throw 'SSH 서비스가 실행 중이 아닙니다.' }
@@ -262,14 +437,28 @@ try {
     else { $record.controller_key=$setup.public_key }
     $outputFolder = if ($setup.output_directory) { [string]$setup.output_directory } else { $PSScriptRoot }
     $output = Join-Path $outputFolder ("pc-$seat.json")
-    $record | ConvertTo-Json | Set-Content -LiteralPath $output -Encoding UTF8
+    # Public registration files must remain copyable by Explorer and on removable drives.
+    $temporary = Join-Path $outputFolder ('pc-' + [guid]::NewGuid().ToString('N') + '.tmp')
+    try {
+        [IO.File]::WriteAllText($temporary, ($record | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
+        if (Test-Path -LiteralPath $output) { [IO.File]::Replace($temporary, $output, [NullString]::Value) }
+        else { [IO.File]::Move($temporary, $output) }
+    } finally { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary } }
+    $rollbackNeeded = $false
     Write-Host "준비 완료. $output 파일을 USB로 가져와 InstallONE에서 등록하세요."
 } catch {
     Write-Host ('준비를 마치지 못했습니다: ' + $_.Exception.Message) -ForegroundColor Red
-    Write-Host '진행한 Windows 설정은 자동으로 되돌리지 않습니다. 관리자에게 이 화면을 보여 주세요.'
+    if ($rollbackNeeded -and $backup) {
+        try {
+            Restore-PreparationState $backup
+            Write-Host 'SSH 설정·키·방화벽·서비스를 실행 전 상태로 복원했습니다. 설치한 Windows 기능과 WinGet은 유지됩니다.'
+        } catch { Write-Host ('자동 복원을 완료하지 못했습니다: ' + $_.Exception.Message + ' / 로컬 콘솔에서 백업 복원이 필요합니다: ' + $backup) }
+    } elseif ($mode -eq 'prepare') { Write-Host 'SSH 전환 전 중단했습니다. 연결 설정은 변경하지 않았습니다.' }
+    else { Write-Host '진행 기록을 확인하세요. 이미 진행한 접근권한 변경은 남아 있을 수 있습니다.' }
     exit 1
 }
  finally {
+    [Net.ServicePointManager]::SecurityProtocol = $originalTls
     if ($ownsMutex) { $setupMutex.ReleaseMutex() }
     if ($setupMutex) { $setupMutex.Dispose() }
 }
