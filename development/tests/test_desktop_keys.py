@@ -79,6 +79,7 @@ class DesktopKeyTests(unittest.TestCase):
 
     def test_cancel_and_invalid_selections_do_not_generate_tools(self):
         from installone.desktop_keys import PURPOSES
+        self.window.key_id.set('controller_new')
         with patch('installone.desktop_keys.kit') as kit, \
              patch('installone.desktop_keys.filedialog.asksaveasfilename', return_value='') as choose, \
              patch('installone.desktop_keys.messagebox.askyesno', return_value=False):
@@ -133,6 +134,7 @@ class DesktopKeyTests(unittest.TestCase):
         app = desktop.Desktop.__new__(desktop.Desktop)
         app.root, app.mode, app.thread = Mock(), Mock(), None
         app.path = Mock(return_value=self.store.path)
+        self.window.key_id.set('controller_new')
         with patch.object(desktop, 'AccessKeyWindow') as window, patch.object(desktop.messagebox, 'showinfo'):
             app.mode.get.return_value = '체험'
             app.access_keys()
@@ -147,3 +149,34 @@ class DesktopKeyTests(unittest.TestCase):
                 error.assert_not_called()
             window.assert_called_once()
             app.root.wait_window.assert_called_once_with(window.return_value)
+
+    def test_multiple_keys_require_selection_and_refresh_keeps_that_choice(self):
+        self.assertEqual(self.window.key_id.get(), '')
+        self.assertIn('처음 준비할 때', self.window.fingerprint.get())
+        with self.assertRaisesRegex(ValueError, '키를 선택'):
+            self.window.selected()
+        self.window.key_id.set('controller_old')
+        self.window.refresh()
+        self.assertEqual(self.window.selected()['id'], 'controller_old')
+
+    def test_first_setup_requires_next_button_and_close_cancels(self):
+        from installone.desktop_keys import AccessKeyWindow
+        import desktop
+        self.window.destroy()
+        self.window = None
+        app = desktop.Desktop.__new__(desktop.Desktop)
+        app.root, app.mode = self.root, Mock()
+        app.mode.get.return_value = '실제 운영'
+        app.path = Mock(return_value=self.store.path)
+        for proceed in (False, True):
+            with self.subTest(proceed=proceed), patch.object(desktop, 'Settings', return_value=self.settings):
+                def close():
+                    window = next(w for w in self.root.winfo_children() if isinstance(w, AccessKeyWindow))
+                    self.assertFalse(window.completed)
+                    if proceed:
+                        frame = window.winfo_children()[0]
+                        next(w for w in frame.winfo_children() if w.winfo_class() == 'TButton' and w['text'] == '다음: HAI-GPT 연결').invoke()
+                    else:
+                        window.destroy()
+                self.root.after(10, close)
+                self.assertEqual(app.access_keys(first_setup=True), proceed)

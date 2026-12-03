@@ -1,4 +1,71 @@
 {
+  "latest_validation": {
+    "handoff_date_kst": "2026-12-03",
+    "branch": "integration/fr01",
+    "base_commit": "8fc3055d8c4c79b0a5cbd78e337b5bab1acc424f",
+    "source_sha256": "75c2da18b93860fec95d38c9f3ae6ae6509c2501225c76afae8589b3d17a73e2",
+    "prepare_sha256": "7c12323ccc456160a419bb89fe92b7080bfdf1060fae9a5076a99e6720e2b2ff",
+    "offline_tests_passed": 212,
+    "frontend_unit_tests_passed": 23,
+    "lint_passed": true,
+    "production_build_passed": true,
+    "pip_check_passed": true,
+    "ui_smoke_passed": true,
+    "ui_validation_source_sha256": "75c2da18b93860fec95d38c9f3ae6ae6509c2501225c76afae8589b3d17a73e2",
+    "first_preparation_test_groups": 6,
+    "first_preparation_isolated_executions": 31,
+    "firewall_condition_cases_passed": 34,
+    "checked_behaviors": [
+      "First preparation without a stamp, OpenSSH, or WinGet module; preinstalled and disabled default SSH",
+      "Only traced local TCP/22 OpenSSH and InstallONE rules are adopted; school policy and other applications are preserved",
+      "Preflight aggregates policy conflicts and checks ownership, reparse points, service identity, and reboot state before mutation",
+      "WinGet preparation precedes SSH conversion; backup files allow only SYSTEM and Administrators",
+      "Injected firewall, service, SSH policy, and registration-write failures restore files, effective ACLs, rules, and service state",
+      "Retry after rollback or reboot-needed and repeat registration succeed",
+      "Manual restore works; wrong computer, invalid service state, malformed ACL, and path escape backups reject before mutation"
+    ],
+    "exe": {
+      "manager_self_check": true,
+      "target_self_check": true,
+      "http_login": true,
+      "developer_tools_removed_from_path": true,
+      "fresh_frontend_matches_bundle": true,
+      "file_count": 103,
+      "archive": "InstallONE-Windows-75c2da18b938.zip",
+      "archive_sha256": "d5058011f75b25288662f139cdbe3944026872cc99a8f38b84a0117e734ac44a",
+      "source_sha256": "75c2da18b93860fec95d38c9f3ae6ae6509c2501225c76afae8589b3d17a73e2",
+      "prepare_sha256": "7c12323ccc456160a419bb89fe92b7080bfdf1060fae9a5076a99e6720e2b2ff",
+      "contains_private_data": false
+    },
+    "temporary_servers_stopped": true,
+    "owned_browser_processes_stopped": true,
+    "ui_signed_in_account_count": 0,
+    "current_live_ai_verified": false,
+    "current_real_vm_install_verified": false,
+    "ci_executed_for_this_revision": false,
+    "ci_note": "This manifest records pre-commit local verification. Check the pushed commit in GitHub Actions separately.",
+    "deployment_verdict": "READY FOR USER CLASSROOM TEST; no GitHub Release published",
+    "not_verified": [
+      "Actual classroom Windows policy, downloads, SSH login, software installation, and student-account use",
+      "Power loss or process termination during conversion; protected backup and local manual recovery are provided",
+      "Fresh installation of Windows optional features and Microsoft packages: production flow is tested with isolated OS mocks",
+      "Paid HAI-GPT calls and every possible obfuscated secret"
+    ],
+    "evidence_directory": "runtime/first-preparation-20261203 (ignored local evidence)",
+    "ui_evidence_directory": "runtime/ui-run-1qj4xirz (ignored local evidence)",
+    "secret_scan": {
+      "files": 96,
+      "secret_matches": [],
+      "reviewed_test_fixture_matches": [
+        {
+          "file": "development/tests/test_ai_security.py",
+          "line": 36
+        }
+      ],
+      "scope": "Private key headers and GitHub/AWS token patterns in tracked and candidate text files"
+    }
+  },
+  "historical_snapshot_note": "The remaining fields record earlier revisions. Current counts and limits are in latest_validation. Previous ignored local test artifacts were removed at user request.",
   "handoff_date_kst": "2026-11-30",
   "branch": "integration/fr01",
   "source_sha256": "b6d80066343153c3c2aba9e625f617b3f919d9d61ff8682847d71ce0f26bea07",
@@ -764,5 +831,92 @@
     "hosted_ci_after_fix": "Pending at commit creation",
     "previous_ui_source_hash_retained": true,
     "reference": "https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_psmodulepath?view=powershell-7.6#starting-windows-powershell-from-powershell-7"
+  },
+  "previous_validation_20261202": {
+    "handoff_date_kst": "2026-12-02",
+    "branch": "integration/fr01",
+    "base_commit": "c9888d744409cef3f0bf248ed8bbd724fda777d1",
+    "source_sha256": "cb1026f0a63b7deeb6ba99a1ccb439f0e36f8685311b05dde7e3240627470f60",
+    "offline_tests_passed": 206,
+    "frontend_unit_tests_passed": 23,
+    "lint_passed": true,
+    "production_build_passed": true,
+    "pip_check_passed": true,
+    "ui_smoke_passed": true,
+    "ui_validation_source_sha256": "cb1026f0a63b7deeb6ba99a1ccb439f0e36f8685311b05dde7e3240627470f60",
+    "firewall_condition_cases_passed": 34,
+    "temporary_servers_stopped": true,
+    "owned_browser_processes_stopped": true,
+    "ui_signed_in_account_count": 0,
+    "checked_behaviors": [
+      "First real launch: connection preparation, then HAI-GPT settings, then explicit server start; cancellation does not start a server",
+      "Mock and real operator passwords, setup links, durable sessions and resets are separated",
+      "Registration parsing errors, pending state, duplicate-click prevention, retry, success and refresh failure appear beside the action with focus",
+      "PC preparation preserves the actual failure reason and uses a readable log; retry clears old output",
+      "Multiple controller keys require explicit selection; existing controller/IP conflicts still reject unsafe replacement",
+      "Local firewall PFN fallback uses an exact rule ID and traced local source; missing or malformed conditions cannot bypass broad SSH checks"
+    ],
+    "exe": {
+      "manager_self_check": true,
+      "target_self_check": true,
+      "http_login": true,
+      "developer_tools_removed_from_path": true,
+      "fresh_frontend_matches_bundle": true,
+      "archive": "InstallONE-Windows-cb1026f0a63b.zip",
+      "archive_sha256": "37a670ad3035557fbf78f980da1052f731afe65aa27a4285230e174a188078aa",
+      "source_sha256": "cb1026f0a63b7deeb6ba99a1ccb439f0e36f8685311b05dde7e3240627470f60",
+      "contains_private_data": false
+    },
+    "python_packages_audited": 17,
+    "python_dependency_vulnerabilities": 0,
+    "npm_dependency_vulnerabilities": 0,
+    "secret_scan": {
+      "candidate_files": 100,
+      "history_blobs": 566,
+      "matches": [],
+      "scope": "Private-key blocks and selected API/GitHub/AWS token patterns; includes DOCX XML"
+    },
+    "reset": {
+      "backups_created": false,
+      "accounts_settings_records_ssh_keys_cleared": true,
+      "validation_used_isolated_data": true,
+      "fresh_key_demo": true
+    },
+    "current_live_ai_verified": false,
+    "current_real_vm_install_verified": false,
+    "ci_executed_for_this_revision": false,
+    "ci_note": "Local verification complete. GitHub Actions for the pushed commit must be checked separately.",
+    "push_verdict": "READY AFTER LOCAL VERIFICATION; authorized by user",
+    "deployment_verdict": "READY FOR VM DEMONSTRATION, not validated for school rollout",
+    "not_verified": [
+      "Full preparation and subsequent installation on VM1 using the new PFN-aware EXE",
+      "Actual school PCs, school network policy, and student-account application execution",
+      "Paid HAI-GPT calls for this revision; offline HTTP fixtures only",
+      "Fresh dependency installation and minimum Python 3.11/Node 22.13 environment locally; covered by configured CI matrix when it completes",
+      "Long-duration operation and power loss during multi-file state changes",
+      "Every possible unlabeled or obfuscated secret; scan is limited to the recorded patterns"
+    ],
+    "evidence_directory": "runtime/prepush-20261202 (ignored local evidence)",
+    "previous_verification_history": "CONTEXT.md and VM_TEST.md",
+    "ci_portability_followup": {
+      "date_kst": "2026-12-03",
+      "previous_commit": "f1426ec74ab6f8b2261085bd23e5d373b5459aca",
+      "previous_run": "https://github.com/ssw12099/openSW_InstallONE_1team/actions/runs/46908724703",
+      "previous_result": "Both matrices failed two environment-sensitive assertions, 204/206 passed",
+      "causes": [
+        "Windows short temp path RUNNER~1 differs textually from the resolved runneradmin path",
+        "Windows English locale returns Malgun Gothic for the same font requested as 맑은 고딕"
+      ],
+      "fixes": [
+        "Compare resolved authentication paths",
+        "Accept both localized names of the exact expected font",
+        "Collect destroyed GUI test objects on the UI thread before later server tests"
+      ],
+      "local_python_passed": 206,
+      "windows_short_path_reproduction_passed": true,
+      "runtime_code_changed": false,
+      "exe_rebuild_required": false,
+      "security_checks_skipped": false
+    }
   }
 }

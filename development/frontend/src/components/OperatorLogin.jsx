@@ -16,6 +16,7 @@ export default function OperatorLogin() {
   const [visible, setVisible] = useState(false);
   const [notice, setNotice] = useState('');
   const passwordDialog = useRef(null);
+  const mode = status?.mode === 'ssh' ? '실제 운영' : '체험';
   useEffect(() => {
     for (const key of Object.keys(localStorage)) if (key.startsWith('installone-draft:')) localStorage.removeItem(key);
     let active = true;
@@ -74,8 +75,8 @@ export default function OperatorLogin() {
     {error && <div className="operator-error" role="alert">{error}</div>}
     <App operatorControls={<div className="operator-controls"><button className="secondary-button operator-account" onClick={() => { setError(''); passwordDialog.current.showModal(); }}><UserRound size={15} aria-hidden="true"/>계정</button><button className="secondary-button operator-logout" disabled={busy} onClick={logout}><LogOut size={15} aria-hidden="true"/>로그아웃</button></div>}/>
     <dialog className="operator-dialog" ref={passwordDialog} aria-labelledby="password-title" onCancel={event => { event.preventDefault(); if (!busy) closePassword(); }}>
-      <h2 id="password-title">비밀번호 변경</h2>
-      <p>변경하면 모든 로그인 상태가 종료돼요. 새 비밀번호로 다시 로그인해 주세요.</p>
+      <h2 id="password-title">{mode} 비밀번호 변경</h2>
+      <p>변경하면 {mode}의 로그인 상태가 종료돼요. 다른 모드의 비밀번호는 바뀌지 않습니다.</p>
       <form onSubmit={changePassword}>
         <label htmlFor="current-password">현재 비밀번호</label>
         <input id="current-password" type="password" autoComplete="current-password" required maxLength={128} disabled={busy} value={currentPassword} onChange={event => setCurrentPassword(event.target.value)}/>
@@ -91,8 +92,8 @@ export default function OperatorLogin() {
     </dialog>
   </>;
   return <main className="operator-login"><section className="panel">
-    <p className="eyebrow">InstallONE</p><h1>{status && !status.configured ? '처음 사용하시나요?' : '담당자 로그인'}</h1>
-    <p>{status && !status.configured ? '이 관리 PC에서 사용할 비밀번호를 정해 주세요. 처음 한 번만 설정하면 돼요.' : '로그인하면 실습실 PC와 작업 기록을 관리할 수 있어요.'}</p>
+    <p className="eyebrow">InstallONE · {status ? mode : '연결 확인'}</p><h1>{status && !status.configured ? `${mode} 담당자 비밀번호 설정` : '담당자 로그인'}</h1>
+    <p>{status && !status.configured ? `${mode}에서 사용할 비밀번호를 정해 주세요. 체험과 실제 운영의 비밀번호·로그인은 별도로 관리됩니다.` : `${mode} 비밀번호로 로그인하면 실습실 PC와 작업 기록을 관리할 수 있어요.`}</p>
     {notice && <p role="status">{notice}</p>}
     {error && <p role="alert">{error}</p>}
     {!status ? <p role="status">서버 연결을 확인하고 있어요…</p> : !status.configured && !setupToken

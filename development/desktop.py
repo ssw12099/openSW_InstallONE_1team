@@ -15,7 +15,7 @@ from dotenv import set_key
 
 from installone.maintenance import RecoveryRequired, backup_records, restore_records
 from installone.desktop_keys import AccessKeyWindow
-from installone.security import OperatorAuth, private_directory, protect
+from installone.security import OperatorAuth, operator_path, private_directory, protect
 from installone.settings import ASSETS, ROOT, Settings
 from server import build_server
 
@@ -37,14 +37,14 @@ def prepare_startup(real):
         raise ValueError('프로그램 파일이 없습니다. 배포 ZIP 전체를 새 폴더에 풀어 주세요. 소스 개발자는 프론트와 EXE를 빌드하세요.')
     private_directory(ROOT / 'runtime')
     if real:
+        if not shutil.which('ssh') or not shutil.which('ssh-keygen'):
+            raise ValueError('Windows 설정 → 선택적 기능에서 OpenSSH 클라이언트를 설치한 뒤 다시 시작하세요. 체험 모드는 설치 없이 사용할 수 있습니다.')
         settings = Settings()
         if settings.env_path.exists():
             protect(settings.env_path)
         values = settings.secrets()
         if not (values.get('HAIGPT_API_KEY') or '').strip() or not (values.get('HAIGPT_MODEL') or '').strip():
             raise AISetupRequired('실제 운영에 사용할 HAI-GPT API 키와 모델을 설정하세요.')
-        if not shutil.which('ssh') or not shutil.which('ssh-keygen'):
-            raise ValueError('Windows 설정 → 선택적 기능에서 OpenSSH 클라이언트를 설치한 뒤 다시 시작하세요. 체험 모드는 설치 없이 사용할 수 있습니다.')
 
 
 def save_ai_settings(key, model):
@@ -66,7 +66,7 @@ def load_config():
         return {'mode': 'mock', 'db': 'runtime/mock.sqlite3'}
     protect(CONFIG)
     value = json.loads(CONFIG.read_text(encoding='utf-8'))
-    if not isinstance(value, dict) or value.get('mode') not in ('mock', 'ssh') or not isinstance(value.get('db'), str):
+    if not isinstance(value, dict) or value.get('mode') not in ('mock', 'ssh') or not isinstance(value.get('db'), str) or type(value.get('real_setup_complete', False)) is not bool:
         raise ValueError('runtime/launcher.json의 실행 설정을 확인해 주세요. mode는 mock 또는 ssh여야 합니다.')
     if not (ROOT / value['db']).resolve().is_relative_to((ROOT / 'runtime').resolve()):
         raise ValueError('기록 위치는 runtime 폴더 안이어야 합니다.')
@@ -79,6 +79,7 @@ class Desktop:
         self.messages = queue.Queue()
         self.url, self.opened, self.closing = '', False, False
         config = load_config()
+        self.real_setup_complete = config.get('real_setup_complete', False)
         self.mode, self.db = tk.StringVar(value='실제 운영' if config['mode'] == 'ssh' else '체험'), tk.StringVar(value=config['db'])
         self.status = tk.StringVar(value='사용 모드를 확인하고 서버 시작을 누르세요. 준비가 끝나면 관리 화면이 열립니다.')
         root.title('InstallONE')
@@ -116,14 +117,14 @@ class Desktop:
             self.offline_buttons.append(button)
         self.access_button = ttk.Button(tools, text='연결 준비·접근키', command=self.access_keys)
         self.access_button.pack(side='left')
-        ttk.Label(frame, text='연결 준비·접근키는 실제 운영 서버가 켜져 있어도 사용할 수 있어요.\n백업·복원·비밀번호·AI 설정 변경은 서버 종료 후 사용할 수 있어요.\n기록 백업에는 API 키·SSH 키·로그인 정보가 포함되지 않아요.\n이 창을 닫으면 서버도 종료돼요. 브라우저만 닫으면 서버는 계속 실행돼요.', wraplength=650).pack(anchor='w', pady=14)
+        ttk.Label(frame, text='처음 실제 운영은 연결 준비 → HAI-GPT 연결 → 시작 순서로 진행해요.\n백업·복원·비밀번호·AI 설정 변경은 서버 종료 후 사용할 수 있어요.\n기록 백업에는 API 키·SSH 키·로그인 정보가 포함되지 않아요.\n이 창을 닫으면 서버도 종료돼요. 브라우저만 닫으면 서버는 계속 실행돼요.', wraplength=650).pack(anchor='w', pady=14)
         ttk.Label(frame, text=f'데이터 위치: {ROOT}', wraplength=650).pack(anchor='w')
         root.protocol('WM_DELETE_WINDOW', self.close)
         root.after(200, self.poll)
         root.after_idle(self.launch)
 
     def launch(self):
-        if not CONFIG.exists():
+        if not CONFIG.exists() or (self.mode.get() == '실제 운영' and not self.real_setup_complete):
             self.initial_setup()
 
     def initial_setup(self):
@@ -134,38 +135,41 @@ class Desktop:
         frame = ttk.Frame(dialog, padding=24)
         frame.pack(fill='both', expand=True)
         ttk.Label(frame, text='처음 한 번만 준비하면 됩니다', font=('맑은 고딕', 16, 'bold')).pack(anchor='w')
-        ttk.Label(frame, text='Python과 화면 파일은 프로그램에 포함되어 있습니다.\n실제 운영은 연결 준비를 확인한 뒤 관리 화면을 엽니다.\n처음 열린 관리 화면에서 담당자 비밀번호를 설정하세요.', wraplength=480).pack(anchor='w', pady=14)
+        ttk.Label(frame, text='실제 운영: 연결 준비 → HAI-GPT 연결 → 시작\n체험: 모의 PC와 모의 AI로 바로 시작\n처음 열린 관리 화면에서 담당자 비밀번호를 설정하세요.', wraplength=480).pack(anchor='w', pady=14)
         mode = tk.StringVar(value=self.mode.get())
-        key_help = tk.StringVar(value=MOCK_KEY_HELP if mode.get() == '체험' else KEY_HELP)
         for title in ('체험', '실제 운영'):
             ttk.Radiobutton(frame, text=title, variable=mode, value=title,
-                            command=lambda: key_help.set(MOCK_KEY_HELP if mode.get() == '체험' else KEY_HELP)).pack(anchor='w')
+                            command=lambda: show_mode()).pack(anchor='w')
         ttk.Label(frame, text='체험은 모의로 동작합니다. 실제 운영에는 OpenSSH 클라이언트와\nHAI-GPT 연결 설정이 필요합니다.', wraplength=480).pack(anchor='w', pady=12)
-        values = Settings().secrets()
-        key = tk.StringVar(value=values.get('HAIGPT_API_KEY', ''))
-        model = tk.StringVar(value=values.get('HAIGPT_MODEL', 'gpt-6-luna'))
+        mock_fields = ttk.Frame(frame)
+        key = tk.StringVar()
+        model = tk.StringVar(value='gpt-6-luna')
         for title, variable, hidden in [('HAI-GPT API 키', key, '●'), ('모델', model, '')]:
-            ttk.Label(frame, text=title).pack(anchor='w')
-            ttk.Entry(frame, textvariable=variable, show=hidden, width=48).pack(fill='x', pady=4)
-        ttk.Label(frame, textvariable=key_help, wraplength=480).pack(anchor='w', pady=(8, 4))
-        ttk.Button(frame, text='키 발급 안내 열기', command=lambda: webbrowser.open(KEY_GUIDE)).pack(anchor='w')
+            ttk.Label(mock_fields, text=title).pack(anchor='w')
+            ttk.Entry(mock_fields, textvariable=variable, show=hidden, width=48).pack(fill='x', pady=4)
+        ttk.Label(mock_fields, text=MOCK_KEY_HELP, wraplength=480).pack(anchor='w', pady=(8, 4))
         error = tk.StringVar()
-        ttk.Label(frame, textvariable=error, wraplength=480, foreground='#b42318').pack(anchor='w', pady=12)
+        error_label = ttk.Label(frame, textvariable=error, wraplength=480, foreground='#b42318')
+        error_label.pack(anchor='w', pady=12)
+        next_label = tk.StringVar()
+        def show_mode():
+            next_label.set('연결 준비' if mode.get() == '실제 운영' else '준비하고 시작')
+            if mode.get() == '실제 운영':
+                mock_fields.pack_forget()
+            else:
+                mock_fields.pack(fill='x', before=error_label)
+        show_mode()
         def begin():
             try:
-                if mode.get() == '실제 운영':
-                    save_ai_settings(key.get(), model.get())
-                prepare_startup(mode.get() == '실제 운영')
+                prepare_startup(False)
             except (OSError, ValueError) as exc:
                 error.set(str(exc))
                 return
             self.mode.set(mode.get())
             self.db.set('runtime/ssh.sqlite3' if mode.get() == '실제 운영' else 'runtime/mock.sqlite3')
             dialog.destroy()
-            if mode.get() == '실제 운영' and not self.access_keys(first_setup=True):
-                return
             self.start()
-        ttk.Button(frame, text='준비하고 시작', command=begin).pack(anchor='e')
+        ttk.Button(frame, textvariable=next_label, command=begin).pack(anchor='e')
         self.status.set('최초 설정을 마치면 관리 화면이 열립니다.')
 
     def path(self):
@@ -201,7 +205,11 @@ class Desktop:
                 return
         try:
             path, real = self.path(), self.mode.get() == '실제 운영'
-            prepare_startup(real)
+            try:
+                prepare_startup(real)
+            except AISetupRequired:
+                if self.real_setup_complete:
+                    raise
             private_directory(path.parent)
         except AISetupRequired:
             self.status.set('HAI-GPT 설정을 저장하면 실제 운영을 시작합니다.')
@@ -209,6 +217,12 @@ class Desktop:
             return
         except (OSError, ValueError) as exc:
             messagebox.showerror('실행 설정 확인', str(exc), parent=self.root)
+            return
+        if real and not self.real_setup_complete:
+            self.status.set('1/2 · 연결 준비를 마친 뒤 HAI-GPT 연결로 넘어갑니다.')
+            if self.access_keys(first_setup=True):
+                self.status.set('2/2 · HAI-GPT 연결 설정을 저장하면 시작합니다.')
+                self.ai_settings(start_after_save=True, first_setup=True)
             return
         self.controls(True)
         self.opened, self.server = False, None
@@ -225,7 +239,7 @@ class Desktop:
     def open_browser(self):
         if self.server and self.server.started and not self.server.should_exit:
             # Only the very first setup uses a one-time link. Normal access is always the plain URL.
-            url = self.url if not (self.path().parent / 'operator.json').exists() else 'http://127.0.0.1:8765/'
+            url = self.url if not operator_path(self.path(), 'ssh' if self.mode.get() == '실제 운영' else 'mock').exists() else 'http://127.0.0.1:8765/'
             webbrowser.open(url)
         else:
             messagebox.showinfo('서버 준비', '서버 시작을 누르고 준비가 끝날 때까지 기다려 주세요.', parent=self.root)
@@ -263,12 +277,12 @@ class Desktop:
 
     def reset_password(self):
         dialog = tk.Toplevel(self.root)
-        dialog.title('담당자 비밀번호 재설정')
+        dialog.title(f'{self.mode.get()} 담당자 비밀번호 재설정')
         dialog.transient(self.root)
         dialog.grab_set()
         frame = ttk.Frame(dialog, padding=24)
         frame.pack(fill='both', expand=True)
-        ttk.Label(frame, text='이 Windows 담당자 계정의 권한으로 재설정해요.\n실습실·PC·작업 기록은 유지하고 기존 로그인은 종료합니다.\n12자 이상인 새 비밀번호를 두 번 입력해 주세요.').pack(anchor='w', pady=(0, 12))
+        ttk.Label(frame, text=f'이 Windows 담당자 계정의 권한으로 {self.mode.get()} 비밀번호를 재설정해요.\n이 모드의 로그인만 종료하며 다른 모드의 비밀번호와 기록은 유지합니다.\n12자 이상인 새 비밀번호를 두 번 입력해 주세요.').pack(anchor='w', pady=(0, 12))
         password, confirmation = tk.StringVar(), tk.StringVar()
         for title, variable in [('새 비밀번호', password), ('다시 입력', confirmation)]:
             ttk.Label(frame, text=title).pack(anchor='w')
@@ -278,7 +292,7 @@ class Desktop:
                 messagebox.showerror('비밀번호 확인', '두 비밀번호가 다릅니다.', parent=dialog)
                 return
             try:
-                auth = OperatorAuth(self.path().parent / 'operator.json')
+                auth = OperatorAuth(operator_path(self.path(), 'ssh' if self.mode.get() == '실제 운영' else 'mock'))
                 if auth.path.exists():
                     protect(auth.path)
                 auth.configure(password.get())
@@ -297,21 +311,22 @@ class Desktop:
             private_directory(path.parent)
             dialog = AccessKeyWindow(self.root, Settings(executor='ssh'), path, first_setup=first_setup)
             self.root.wait_window(dialog)
-            return True
+            return dialog.completed if first_setup else True
         except (OSError, ValueError, RuntimeError) as exc:
             messagebox.showerror('접근키 관리', str(exc), parent=self.root)
 
-    def ai_settings(self, *, start_after_save=False):
+    def ai_settings(self, *, start_after_save=False, first_setup=False):
         settings = Settings()
         values = settings.secrets()
         dialog = tk.Toplevel(self.root)
-        dialog.title('HAI-GPT 연결 설정')
+        dialog.title('2/2 · HAI-GPT 연결' if first_setup else 'HAI-GPT 연결 설정')
         dialog.transient(self.root)
         dialog.grab_set()
         frame = ttk.Frame(dialog, padding=24)
         frame.pack(fill='both', expand=True)
         if start_after_save:
-            ttk.Label(frame, text='실제 운영에 필요한 HAI-GPT 설정입니다.\n저장하면 서버 시작을 계속 진행합니다.', wraplength=480).pack(anchor='w', pady=(0, 12))
+            ttk.Label(frame, text=('2/2 · HAI-GPT 연결\n키와 모델을 저장하고 시작을 누르면 관리 화면이 열립니다.' if first_setup else
+                      '실제 운영에 필요한 HAI-GPT 설정입니다.\n저장하면 서버 시작을 계속 진행합니다.'), wraplength=480).pack(anchor='w', pady=(0, 12))
         key = tk.StringVar(value=values.get('HAIGPT_API_KEY', ''))
         model = tk.StringVar(value=values.get('HAIGPT_MODEL', 'gpt-6-luna'))
         for title, variable, hidden in [('HAI-GPT API 키', key, '●'), ('사용할 모델', model, '')]:
@@ -326,6 +341,8 @@ class Desktop:
                 messagebox.showerror('저장 실패', str(exc), parent=dialog)
                 return
             dialog.destroy()
+            if first_setup:
+                self.real_setup_complete = True
             if start_after_save:
                 self.start()
         ttk.Button(frame, text='저장하고 시작' if start_after_save else '설정 저장', command=save).pack(anchor='e', pady=12)
@@ -345,7 +362,7 @@ class Desktop:
                 self.opened = True
                 try:
                     temporary = CONFIG.with_suffix('.tmp')
-                    temporary.write_text(json.dumps({'mode': 'ssh' if self.mode.get() == '실제 운영' else 'mock', 'db': str(self.path().relative_to(ROOT))}), encoding='utf-8')
+                    temporary.write_text(json.dumps({'mode': 'ssh' if self.mode.get() == '실제 운영' else 'mock', 'db': str(self.path().relative_to(ROOT)), 'real_setup_complete': self.real_setup_complete}), encoding='utf-8')
                     protect(temporary)
                     temporary.replace(CONFIG)
                 except (OSError, ValueError) as exc:
