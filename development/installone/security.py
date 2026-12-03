@@ -154,6 +154,12 @@ def database_lock(path):
         lock.close()
 
 
+def operator_path(db_path, executor):
+    if executor not in ('mock', 'ssh'):
+        raise ValueError('지원하지 않는 실행 모드')
+    return Path(db_path).parent / 'auth' / executor / 'operator.json'
+
+
 class OperatorAuth:
     COOKIE = 'installone_session'
     LIFETIME = 8 * 60 * 60

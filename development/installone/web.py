@@ -19,7 +19,7 @@ from .settings import ASSETS, ROOT, Settings
 from .storage import Conflict, Store, dump, now, uid
 from .onboarding import EnrollmentInput, enroll
 from .ai import AIError
-from .security import OperatorAuth, database_lock, private_directory, protect_tree
+from .security import OperatorAuth, database_lock, operator_path, private_directory, protect_tree
 
 
 def source_digest():
@@ -92,7 +92,7 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None, *, 
     settings = settings or Settings()
     db_path = Path(db_path or ROOT / 'runtime' / f'{settings.executor}.sqlite3')
     token = secrets.token_urlsafe(32)
-    auth = OperatorAuth(db_path.parent / 'operator.json')
+    auth = OperatorAuth(operator_path(db_path, settings.executor))
     setup_deadline = monotonic() + 20 * 60
     rate_windows = {}
     discovered = {}
@@ -180,7 +180,7 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None, *, 
 
     @app.get('/api/auth/status')
     def auth_status(request: Request):
-        return {'configured': auth.path.is_file(), 'authenticated': auth.authenticated(request.cookies.get(auth.COOKIE)), 'token': token}
+        return {'configured': auth.path.is_file(), 'authenticated': auth.authenticated(request.cookies.get(auth.COOKIE)), 'token': token, 'mode': settings.executor}
 
     def session_response(session):
         response = JSONResponse({'authenticated': True})

@@ -71,8 +71,10 @@ Set-Acl -LiteralPath $env:INSTALLONE_ACL_TEST -AclObject $acl
                     after = powershell("""
 $tokens=$null; $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText($env:INSTALLONE_SETUP_TEST, [Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
-$fn=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Set-PrivateAcl'},$true))[0]
-. ([scriptblock]::Create($fn.Extent.Text))
+foreach ($name in @('Assert-TrustedPath','Set-PrivateAcl')) {
+    $fn=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true))[0]
+    . ([scriptblock]::Create($fn.Extent.Text))
+}
 $refused=$false
 try { Set-PrivateAcl $env:INSTALLONE_ACL_TEST } catch { if ($_.Exception.Message -notmatch '소유자') { throw }; $refused=$true }
 if (-not $refused) { throw 'Untrusted owner accepted' }

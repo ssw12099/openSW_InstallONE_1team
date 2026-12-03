@@ -5,11 +5,11 @@
 
 ## 다운로드하고 시작하기
 
-**[Windows EXE 배포 확인 · 다운로드](https://github.com/ssw12099/openSW_InstallONE_1team/releases)**
+**[EXE 포함 테스트 ZIP 다운로드](https://github.com/ssw12099/openSW_InstallONE_1team/archive/refs/heads/integration/fr01.zip)**
 
-> 현재 첫 EXE 공개 배포를 준비 중입니다. 2026-12-01 확인 기준으로 Releases에 공개 파일이 없습니다. 배포 담당자가 ZIP을 게시하면 위 페이지의 **Assets → InstallONE-Windows.zip**에서 받을 수 있습니다. **Code → Download ZIP**과 Release의 **Source code**는 개발 소스입니다.
+> 현재는 정식 Release가 아닌 팀 개발·노트북 테스트용 준비판입니다. **`integration/fr01` 브랜치 → Code → Download ZIP**에도 소스와 실행 파일이 함께 들어 있습니다. 기본 `main` 브랜치 대신 이 브랜치를 선택하세요.
 
-1. Releases에서 **InstallONE-Windows.zip**을 받아 **전체 압축을 풉니다**. `InstallONE.exe`와 `_internal` 폴더를 함께 두세요.
+1. 위 ZIP을 받아 **전체 압축을 풀고 `InstallONE-테스트` 폴더를 엽니다**. `InstallONE.exe`와 `_internal` 폴더를 함께 두세요.
 2. 관리 PC에서 **InstallONE.exe**를 실행합니다. Python·Node·Git을 별도로 설치할 필요가 없습니다.
 3. 첫 화면에서 **체험 → 준비하고 시작**을 선택합니다. 열린 브라우저에서 담당자 비밀번호를 설정합니다. 다음 실행부터는 실행 창에서 체험·실제 운영을 확인하고 **서버 시작**을 누릅니다. 실행 창을 닫으면 서버도 종료됩니다.
 4. **프로그램 설치**에서 `1~4번 PC에 Git 설치해 줘`를 입력해 흐름을 확인합니다. 체험 모드는 API 키와 실제 대상 PC 없이 사용할 수 있습니다.
@@ -26,14 +26,17 @@
 | 실제 VM 검증 범위·학교 PC 시험 조건 | [VM 테스트 기록](development/VM_TEST.md) |
 | 자체 화면 전송 담당자 연동 위치 | [모니터링 연동 안내](development/MONITORING.md) |
 
-2026-12-01 로컬 검증: 백엔드 **187개**, 프론트엔드 **20개**, lint·빌드·브라우저 검사 통과. 두 EXE의 실행도 확인했습니다. 최신 통합 실행 빌드는 VM·학교 PC에서 재검증하지 않았습니다. 모니터링은 화면 틀까지 제공하며 실제 화면 전송은 별도 구현 중입니다. EXE는 아직 발행자 코드 서명되지 않았습니다.
+기능 검증 결과와 날짜는 [개발 README](development/README.md#로컬-검증)에 기록합니다. 최신 통합 실행 빌드는 VM·학교 PC에서 재검증하지 않았습니다. 모니터링은 화면 틀까지 제공하며 실제 화면 전송은 별도 구현 중입니다. EXE는 아직 발행자 코드 서명되지 않았습니다.
 
 ## 팀원이 소스를 수정하려면
 
-통합 코드는 **[`integration/fr01`](https://github.com/ssw12099/openSW_InstallONE_1team/tree/integration/fr01)** 브랜치에 있습니다. GitHub 소스를 받은 팀원은 [개발 환경 준비](development/README.md#소스에서-시작) → [테스트](development/README.md#로컬-검증) → [EXE 빌드·GitHub 배포](development/OPERATIONS.md#github에-exe-공개하기-배포-담당자) 순서를 따르세요. 개인 설정·접속 키·실제 DB·VM은 저장소와 배포 ZIP에 포함하지 않습니다.
+통합 코드는 **[`integration/fr01`](https://github.com/ssw12099/openSW_InstallONE_1team/tree/integration/fr01)** 브랜치에 있습니다. GitHub 소스를 받은 팀원은 [개발 환경 준비](development/README.md#소스에서-시작) → [테스트](development/README.md#로컬-검증) → [브랜치의 EXE 갱신](development/OPERATIONS.md#브랜치의-테스트-exe-갱신) 순서를 따르세요. 개인 설정·접속 키·실제 DB·VM은 저장소와 테스트 ZIP에 포함하지 않습니다.
+
+팀원은 본인 Windows 계정의 작업 폴더에 새로 clone하거나 ZIP을 풉니다. GitHub 다운로드에는 다른 PC의 Windows 폴더 권한이 따라오지 않습니다. 개발 환경인 `.venv`와 `node_modules`는 각 PC에서 새로 준비합니다.
 
 ## 개발은 각자, 협업 기록은 공통
 - `development/`: 각자 자기 프로토타입 브랜치에서 자유롭게 구성합니다. 내부 폴더·파일·실행 방법은 개발자가 정합니다.
+- `InstallONE-테스트/`: Windows 테스트 실행 파일과 필수 런타임입니다. 소스 수정은 `development/`에서 하고 EXE는 빌드 후 갱신합니다.
 - `docs/`: 일정, 개인별 개발 기록, 회의, 결정, 비교 결과를 함께 관리합니다.
 - `.github/`: 이슈·PR 작성 양식입니다.
 - 루트 README는 사용자 다운로드·빠른 시작과 협업 안내를 제공합니다. 상세 기능·개발·테스트 안내는 `development/README.md`에서 관리합니다.

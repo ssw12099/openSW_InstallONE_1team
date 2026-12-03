@@ -226,7 +226,7 @@ def enroll(settings, store, lab, body):
                 if item.revoked_key not in owned or item.controller_keys is None or item.revoked_key in item.controller_keys:
                     raise ValueError('회수 결과의 키 정보가 올바르지 않습니다.')
             elif not key or not key.is_file():
-                raise ValueError('등록 파일의 관리 PC 키가 이 관리 PC에 없습니다.')
+                raise ValueError('등록 파일의 관리 PC 키가 이 관리 PC에 없습니다. 준비 도구를 만들었던 관리 PC의 연결키를 복원하거나, 현재 키로 대상 PC를 다시 준비한 뒤 새 등록 파일을 가져오세요.')
             known = root / (alias + '.hosts')
             address = f'[{item.host}]:{item.port}' if item.port != 22 else item.host
             line = address + ' ' + item.host_key + '\n'

@@ -103,14 +103,16 @@ function Get-NetFirewallProfile { param($PolicyStore)
     if ($PolicyStore -ne 'ActiveStore') { throw 'Must inspect effective policy' }
     1..3 | ForEach-Object { [pscustomobject]@{Enabled=$script:enabled; DefaultInboundAction=$script:defaultAction} }
 }
-function Get-NetFirewallRule { param($PolicyStore,$Enabled,$Direction,$Action)
+function Get-NetFirewallRule { param($PolicyStore,$Enabled,$Direction,$Action,[switch]$TracePolicyStore)
     if ($PolicyStore -ne 'ActiveStore') { throw 'Must include GPO' }
-    [pscustomobject]@{Name='fixture-rule'}
+    if (-not $TracePolicyStore) { throw 'Rule source must be traced' }
+    [pscustomobject]@{Name=$script:ruleName;PolicyStoreSourceType=$script:sourceType;PolicyStoreSource=$script:sourceStore}
 }
 function Get-NetFirewallPortFilter { param([Parameter(ValueFromPipeline)]$Rule) process { [pscustomobject]@{Protocol=$script:protocol; LocalPort=$script:ports} } }
 function Get-NetFirewallApplicationFilter { param([Parameter(ValueFromPipeline)]$Rule) process { [pscustomobject]@{Program=$script:program;Package=$script:package} } }
 function Get-NetFirewallServiceFilter { param([Parameter(ValueFromPipeline)]$Rule) process { [pscustomobject]@{Service=$script:service} } }
 function Get-NetFirewallAddressFilter { param([Parameter(ValueFromPipeline)]$Rule) process { [pscustomobject]@{RemoteAddress=$script:remote} } }
+$script:ruleName='fixture-rule'; $script:sourceType='GroupPolicy'; $script:sourceStore='fixture-gpo'
 $cases=@(
  @('TCP','22','192.168.0.2','Any','True','Block',$true),
  @('TCP','22','Any','Any','True','Block',$false),
@@ -145,9 +147,50 @@ foreach ($case in $packageCases) {
     try { Assert-RestrictedFirewall '192.168.0.2' } catch { $actual=$false }
     if ($actual -ne $expected) { throw ('Package firewall result differs: '+($case -join ',')) }
 }
-'effective firewall cases passed: 20'
+$script:package=''; $script:service='Any'
+$script:ruleName='Microsoft.AAD.BrokerPlugin_cw5n1h2txyewyS-1-5-18-In-Allow-ServerCapability'
+$script:registryReads=0
+function Get-Item { param($LiteralPath,$ErrorAction)
+    if ($LiteralPath -cne 'Registry::HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules') { throw 'Unexpected registry path' }
+    $script:registryReads++
+    if ($script:registryFailure) { throw 'Registry unreadable' }
+    $key=New-Object psobject
+    $key | Add-Member ScriptMethod GetValue { param($name,$default,$options)
+        if ($name -cne $script:ruleName) { throw 'Rule ID lookup must be exact' }
+        if ($options -ne [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) { throw 'Registry value was expanded' }
+        return $script:rawRule
+    }
+    $key | Add-Member ScriptMethod Dispose { }
+    return $key
+}
+$pfn='PFN=Microsoft.AAD.BrokerPlugin_cw5n1h2txyewy'
+$prefix='v2.33|Action=Allow|Active=TRUE|Dir=In|'
+$familyCases=@(
+ @('Local','PersistentStore',($prefix+$pfn+'|LUOwn=S-1-5-18|'),$false,$true),
+ @('Local','PersistentStore',($prefix+'Name=AAD.BrokerPlugin|'),$false,$false),
+ @('Local','PersistentStore',($prefix+'PFN=|'),$false,$false),
+ @('Local','PersistentStore',($prefix+'PFN=Any|'),$false,$false),
+ @('Local','PersistentStore',($prefix+'PFN=Unknown|'),$false,$false),
+ @('Local','PersistentStore',($prefix+'PFN=*_cw5n1h2txyewy|'),$false,$false),
+ @('Local','PersistentStore',($prefix+$pfn+'|PFN=Any|'),$false,$false),
+ @('Local','PersistentStore',($prefix+'Name='+$pfn+'|'),$false,$false),
+ @('Local','PersistentStore',($prefix+$pfn+'||'),$false,$false),
+ @('Local','PersistentStore',$null,$false,$false),
+ @('Local','PersistentStore',($prefix+$pfn+'|'),$true,$false),
+ @('GroupPolicy','fixture-gpo',($prefix+$pfn+'|'),$false,$false),
+ @('Dynamic','PersistentStore',($prefix+$pfn+'|'),$false,$false),
+ @('Local','OtherStore',($prefix+$pfn+'|'),$false,$false)
+)
+foreach ($case in $familyCases) {
+    $script:sourceType,$script:sourceStore,$script:rawRule,$script:registryFailure,$expected=$case
+    $before=$script:registryReads; $actual=$true
+    try { Assert-RestrictedFirewall '192.168.0.2' } catch { $actual=$false }
+    if ($actual -ne $expected) { throw ('Package-family firewall result differs: '+($case -join ',')) }
+    if (($script:sourceType -ne 'Local' -or $script:sourceStore -ne 'PersistentStore') -and $script:registryReads -ne $before) { throw 'A different policy source used a local rule shadow' }
+}
+'effective firewall cases passed: 34'
 """.replace('__PATH__', quoted))
-        self.assertIn('effective firewall cases passed: 20', output)
+        self.assertIn('effective firewall cases passed: 34', output)
 
     def test_sshd_effective_policy_rejects_password_extra_users_and_forwarding(self):
         quoted = str(ROOT/'scripts/prepare_pc.ps1').replace("'", "''")
@@ -494,8 +537,8 @@ $ErrorActionPreference='Stop'; $tokens=$null; $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('__PATH__', [Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
 $writer=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Write-PrivateFile'},$true)
 . ([scriptblock]::Create($writer.Extent.Text))
-$condition=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.IfStatementAst] -and $node.Extent.Text.StartsWith('if (Get-Service sshd')},$true))[0]
-if (-not $condition.ElseClause) { throw 'Setup capability block missing' }
+$condition=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.IfStatementAst] -and $node.Extent.Text.StartsWith('if (-not (Get-Service sshd')},$true))[0]
+if (-not $condition.Clauses.Count) { throw 'Setup capability block missing' }
 function Add-WindowsCapability { [pscustomobject]@{RestartNeeded=$true} }
 function Test-Path { return $false }
 function Set-PrivateAcl { }
@@ -504,9 +547,9 @@ function Disable-NetFirewallRule { }
 function New-NetFirewallRule { }
 $mode='prepare'; $user='installone'; $setup=@{controller_ip='192.0.2.1'; public_key='fixture'}; $controllers=@($setup); $stamp='__TEMP__/stamp.json'; $folder='__TEMP__/ssh'
 $stopped=$false
-try { & ([scriptblock]::Create(($condition.ElseClause.Statements | ForEach-Object {$_.Extent.Text}) -join [Environment]::NewLine)) }
+try { & ([scriptblock]::Create(($condition.Clauses[0].Item2.Statements | ForEach-Object {$_.Extent.Text}) -join [Environment]::NewLine)) }
 catch { if ($_.Exception.Message -notmatch '재부팅') { throw }; $stopped=$true }
-if (-not [IO.File]::Exists($stamp) -or (Get-Content -LiteralPath $stamp -Raw | ConvertFrom-Json).controller_ip -ne '192.0.2.1') { throw 'Setup failed before the restart check' }
+if ([IO.File]::Exists($stamp)) { throw 'Restart-required setup left a completed registration stamp' }
 if (-not $stopped) { throw 'Restart requirement was silently discarded' }
 'restart requires review'
 """.replace('__PATH__', quoted).replace('__TEMP__', temporary.replace("'", "''")))
@@ -525,6 +568,14 @@ $fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDe
 $legacy=@{controller_ip='192.168.0.2';public_key='__KEY1__';user='installone'}
 $first=@(Get-Controllers $null '192.168.0.2' '__KEY1__' 'installone' 'prepare')
 if ($first.Count -ne 1) { throw 'Initial setup broken' }
+$repeat=@(Get-Controllers $legacy '192.168.0.2' '__KEY1__' 'installone' 'prepare')
+if ($repeat.Count -ne 1) { throw 'Existing matching key no longer works' }
+foreach ($mode in @('prepare','add_controller')) {
+    $reason=''
+    try { Get-Controllers $legacy '192.168.0.2' '__KEY2__' 'installone' $mode | Out-Null } catch { $reason=$_.Exception.Message }
+    if ($reason -notmatch '주소는 같지만 연결키가 다릅니다' -or $reason -notmatch '기존 키' -or $reason -notmatch '키 교체') { throw 'Same-address key conflict has no actionable explanation' }
+}
+if ($legacy.public_key -cne '__KEY1__') { throw 'Conflict changed saved access' }
 $union=@(Get-Controllers $legacy '192.168.0.3' '__KEY2__' 'installone' 'add_controller')
 if ($union.Count -ne 2 -or $union[0].public_key -cne '__KEY1__' -or $union[0].controller_ip -ne '192.168.0.2') { throw 'Existing controller lost' }
 $saved=@{controllers=$union;user='installone'}
@@ -595,8 +646,9 @@ foreach ($name in @('Get-Controllers','Write-PrivateFile','Set-ControllerAccess'
     . ([scriptblock]::Create($fn.Extent.Text))
 }
 $task=@($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.TryStatementAst] })[0]
-$preflight=@($task.Body.Statements | Where-Object { $_.Extent.Text.StartsWith('$controllers =') -or $_.Extent.Text.StartsWith('$before =') -or $_.Extent.Text.StartsWith('Assert-RestrictedFirewall @((@($before.') })
-if ($preflight.Count -ne 3) { throw 'Production preflight not found' }
+$preflight=@($task.Body.Statements | Where-Object { $_.Extent.Text.StartsWith('$controllers =') -or $_.Extent.Text.StartsWith('$before =') })
+$preflightCode=(($preflight | ForEach-Object {$_.Extent.Text}) -join [Environment]::NewLine) + "`nAssert-RestrictedFirewall @((@(`$before.controller_ip) + @(`$controllers.controller_ip)) | Select-Object -Unique)"
+if ($preflight.Count -ne 2) { throw 'Production controller calculation not found' }
 function Set-PrivateAcl { }
 function Get-NetFirewallProfile { 1..3 | ForEach-Object { [pscustomobject]@{Enabled='True';DefaultInboundAction='Block'} } }
 function Get-NetFirewallRule { param($Name) if ($Name -or $script:enabled) { [pscustomobject]@{Name='InstallONE-SSH'} } }
@@ -626,7 +678,7 @@ foreach ($count in @(1,2)) {
         & $script:write $authorized ($original.public_key -join "`n") $folder
         $script:enabled=$true; $script:addresses=@($original.controller_ip); $script:failure=''
         $saved=Get-Content -Raw -LiteralPath $stamp | ConvertFrom-Json
-        . ([scriptblock]::Create(($preflight | ForEach-Object { $_.Extent.Text }) -join "`n"))
+        . ([scriptblock]::Create($preflightCode))
         $script:failure=$phase; $failed=$false
         try { Set-ControllerAccess $controllers $user $folder $stamp $setup.public_key }
         catch { if ($_.Exception.Message -ne 'simulated failure') { throw }; $failed=$true }
@@ -634,7 +686,7 @@ foreach ($count in @(1,2)) {
         $script:failure=''
         foreach ($retry in @(1,2)) {
             $saved=Get-Content -Raw -LiteralPath $stamp | ConvertFrom-Json
-            . ([scriptblock]::Create(($preflight | ForEach-Object { $_.Extent.Text }) -join "`n"))
+            . ([scriptblock]::Create($preflightCode))
             Set-ControllerAccess $controllers $user $folder $stamp $setup.public_key
         }
         $saved=Get-Content -Raw -LiteralPath $stamp | ConvertFrom-Json

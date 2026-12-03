@@ -23,4 +23,7 @@ node_modules/
 *.msi
 .DS_Store
 Thumbs.db
-/InstallONE-테스트/
+# Checked-in test bundle: executable, Python native modules, and public CA certificate.
+!/InstallONE-테스트/InstallONE.exe
+!/InstallONE-테스트/_internal/**/*.pyd
+!/InstallONE-테스트/_internal/certifi/cacert.pem

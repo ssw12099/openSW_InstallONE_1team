@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from installone.security import OperatorAuth
+from installone.security import OperatorAuth, operator_path
 from installone.settings import Settings
 from installone.web import create_app
 
@@ -18,7 +18,7 @@ class OperatorTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        self.auth = OperatorAuth(self.root / 'operator.json')
+        self.auth = OperatorAuth(operator_path(self.root / 'db', 'mock'))
 
     def test_durable_session_is_hashed_bounded_and_has_absolute_eight_hour_expiry(self):
         self.auth.configure(PASSWORD)
@@ -27,7 +27,7 @@ class OperatorTests(unittest.TestCase):
         other = OperatorAuth(self.auth.path)
         with patch('installone.security.time', return_value=1000 + self.auth.LIFETIME - 1):
             self.assertTrue(other.authenticated(first))
-        self.assertNotIn(first.encode(), (self.root / 'operator-sessions.sqlite3').read_bytes())
+        self.assertNotIn(first.encode(), self.auth.path.with_name('operator-sessions.sqlite3').read_bytes())
         with patch('installone.security.time', return_value=1000 + self.auth.LIFETIME):
             self.assertFalse(other.authenticated(first))
         sessions = [other.login(PASSWORD) for _ in range(9)]
@@ -36,12 +36,49 @@ class OperatorTests(unittest.TestCase):
         self.auth.logout(sessions[-1])
         self.assertFalse(other.authenticated(sessions[-1]))
 
+    def test_mock_and_real_passwords_sessions_and_resets_are_separate(self):
+        self.auth.configure(PASSWORD)
+        mock_session = self.auth.login(PASSWORD)
+        legacy = self.root / 'operator.json'
+        legacy.write_bytes(self.auth.path.read_bytes())
+        app = create_app(self.root / 'real-db', Settings(executor='ssh', env_path=self.root / '.env'), setup_token='real-setup')
+        with TestClient(app, base_url='http://127.0.0.1') as client:
+            client.cookies.set(self.auth.COOKIE, mock_session, domain='127.0.0.1', path='/')
+            status = client.get('/api/auth/status').json()
+            self.assertEqual(status['mode'], 'ssh')
+            self.assertFalse(status['configured'])
+            self.assertFalse(status['authenticated'])
+            headers = {'X-InstallONE-Token': status['token'], 'X-InstallONE-Setup': 'real-setup'}
+            real_password = PASSWORD + '-real'
+            self.assertEqual(client.post('/api/auth/setup', json={'password':real_password,'confirmation':real_password}, headers=headers).status_code, 200)
+            real_auth = app.state.auth
+            self.assertNotEqual(real_auth.path, self.auth.path)
+            self.assertIsNone(real_auth.login(PASSWORD))
+            self.assertIsNone(self.auth.login(real_password))
+            self.assertFalse(real_auth.authenticated(mock_session))
+            real_session = client.cookies.get(real_auth.COOKIE)
+            self.assertFalse(self.auth.authenticated(real_session))
+            self.auth.configure(PASSWORD + '-new')
+            self.assertTrue(real_auth.authenticated(real_session))
+            self.assertFalse(self.auth.authenticated(mock_session))
+            self.assertTrue(legacy.exists(), 'Shared legacy credentials must not be silently adopted or deleted')
+
     def test_password_replacement_revokes_persisted_sessions(self):
         self.auth.configure(PASSWORD)
         session = self.auth.login(PASSWORD)
         OperatorAuth(self.auth.path).configure(PASSWORD + '-new')
         self.assertFalse(OperatorAuth(self.auth.path).authenticated(session))
         self.assertIsNone(self.auth.login(PASSWORD))
+
+    def test_launcher_setup_link_uses_selected_mode(self):
+        import server
+        db = self.root / 'runtime' / 'test.sqlite3'
+        OperatorAuth(operator_path(db, 'mock')).configure(PASSWORD)
+        with patch.object(server, 'ROOT', self.root), patch.object(server, 'Settings', side_effect=lambda ai, executor: Settings(ai, executor, self.root / '.env')):
+            for executor, needs_setup in [('mock', False), ('ssh', True)]:
+                launcher, url = server.build_server(db, executor=executor)
+                self.assertEqual('#setup=' in url, needs_setup)
+                self.assertEqual(launcher.config.app.state.auth.path.resolve(), operator_path(db, executor).resolve())
 
     def test_two_initializers_cannot_overwrite_password(self):
         def initialize(password):
