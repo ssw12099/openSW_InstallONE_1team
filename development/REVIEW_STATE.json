@@ -2,43 +2,103 @@
   "latest_validation": {
     "handoff_date_kst": "2026-12-03",
     "branch": "integration/fr01",
-    "base_commit": "5da91a959889d1dfdf45e566d56bc7e069352627",
-    "source_sha256": "6c4ccda0604f32aafb2d3e5c2bca9ece1470bd5fade07af5357c51b870789458",
-    "prepare_sha256": "0e5fee716315880ff4940990dc0af1ad59eb0014ac3a61a402ee6f85c3e05bca",
-    "change": "Set Administrators group ownership as well as restricted DACL for protected target preparation files.",
-    "diagnosis": {
-      "observed": "VM1 service terminated at startup; all three generated private host keys were owned by the individual local user.",
-      "code_defect": "Set-PrivateAcl previously set only the DACL. Interactive sshd validation accepts the current user owner, while the LocalSystem service does not.",
-      "reference": "https://github.com/PowerShell/Win32-OpenSSH/wiki/Security-protection-of-various-files-in-win32-openssh",
-      "method": "Read-only inspection of existing offline VM disk ACLs and saved event logs; source review. No new VM execution."
-    },
-    "execution_tests_run": false,
-    "execution_tests_note": "User requested that the agent stop testing. Updated regression assertions were not executed locally. User will test from the untouched preparation baseline.",
-    "regression_change": "Existing real ACL regression now starts with an individual user owner and requires Administrators ownership for both files and directories; untrusted-owner rejection remains.",
-    "exe": {
-      "build_completed": true,
-      "script_bytes_match_source": true,
-      "file_count": 103,
-      "archive": "InstallONE-Windows-6c4ccda0604f.zip",
-      "archive_sha256": "7c31ed5ec6806b96e015f855a5289c5bdbc47ecbc3ab2e0b609a0ad80c005da1",
-      "manager_self_check": false,
-      "target_self_check": false,
-      "source_sha256": "6c4ccda0604f32aafb2d3e5c2bca9ece1470bd5fade07af5357c51b870789458",
-      "prepare_sha256": "0e5fee716315880ff4940990dc0af1ad59eb0014ac3a61a402ee6f85c3e05bca"
-    },
-    "user_test_baseline": {
-      "vm_count": 4,
-      "state": "Off; existing pre-SSH/pre-WinGet-module checkpoints",
-      "app_installer": "Protected stock Windows App Installer remains present.",
-      "controller_env_and_keys": "Preserved; create a new target setup ZIP from the updated manager EXE."
-    },
-    "current_real_vm_install_verified": false,
-    "deployment_verdict": "OWNER FIX PACKAGED; USER FIRST-PREPARATION TEST PENDING. No GitHub Release.",
-    "not_verified": [
-      "Actual setup completion, registration JSON creation, and SSH login after this fix.",
-      "Local automated tests were not rerun at the user request. Existing CI runs independently on push."
+    "base_commit": "a71fe29857080cb764071693b1ef133f1298b2af",
+    "snapshot": "Pre-commit local validation; pushed commit and merge validation are recorded in the GitHub PR checks.",
+    "publication_requested": true,
+    "source_sha256": "012f995c267516dd2f6e5ba00cffe995fd973fc990a5f6639897f90d8e968768",
+    "prepare_sha256": "8c3874bbc900c48f454aaf3a254830f43c030564483606ba26ae9f9c817c8aa5",
+    "changes": [
+      "First connection check after registration; fixed SSH firewall service filter and elapsed preparation guidance.",
+      "All five built-in programs get Start menu and PATH registration; Python defaults to all users. Success requires verified launch registration.",
+      "Plain status cards; four different demo outcomes; question-specific guidance and FAQ use recheck and compatible subsequent results.",
+      "Updated stale regression fixtures and UI expectations; bounded cleanup for the isolated UI server."
     ],
-    "evidence_directory": "runtime/sshd-start-20261203 (ignored local evidence)"
+    "execution_tests_run": true,
+    "offline_tests_passed": 223,
+    "frontend_unit_tests_passed": 26,
+    "skipped_tests": 0,
+    "lint_passed": true,
+    "production_build_passed": true,
+    "pip_check_passed": true,
+    "ui_smoke_passed": true,
+    "ui_evidence_directory": "runtime/ui-run-92nqc4lb",
+    "ui_signed_in_account_count": 0,
+    "temporary_servers_stopped": true,
+    "checked_behaviors": [
+      "First preparation and rollback with injected OS failures; real Windows ACL ownership and trusted-path rejection.",
+      "Launch path/shortcut collisions, existing installs, scope verification, SSH timeouts and uncertain installation recovery.",
+      "Four support purposes, completed rechecks, five FAQ sections, no new installation from support questions.",
+      "Duplicate request protection, login/logout, XSS escaping, archived history and screen widths 320-1440px."
+    ],
+    "python_packages_audited": 25,
+    "python_dependency_vulnerabilities": 0,
+    "npm_dependency_vulnerabilities": 0,
+    "dependency_scan_note": "OSV querybatch for installed Python versions; npm audit. No known findings at validation time.",
+    "exe": {
+      "source_sha256": "012f995c267516dd2f6e5ba00cffe995fd973fc990a5f6639897f90d8e968768",
+      "prepare_sha256": "8c3874bbc900c48f454aaf3a254830f43c030564483606ba26ae9f9c817c8aa5",
+      "file_count": 104,
+      "archive": "InstallONE-Windows-012f995c2675.zip",
+      "archive_sha256": "3697086a16f29b57faaf0e005d3f5caa41eefef0b3c4d406c15b47a0cde94e71",
+      "script_bytes_match_source": true,
+      "manager_self_check": true,
+      "target_self_check": true,
+      "http_login": true,
+      "developer_tools_removed_from_path": true,
+      "contains_private_data": false
+    },
+    "reset": {
+      "controller_runtime_backed_up_and_removed": true,
+      "env_hash_unchanged": true,
+      "vm_count": 4,
+      "vms": [
+        {
+          "name": "InstallONE-PC03",
+          "state": "Off",
+          "baseline": "처음준비-SSH없음-WinGet모듈없음-20261203"
+        },
+        {
+          "name": "InstallONE-PC01",
+          "state": "Off",
+          "baseline": "처음준비-SSH없음-WinGet모듈없음-20261203"
+        },
+        {
+          "name": "InstallONE-PC02",
+          "state": "Off",
+          "baseline": "처음준비-SSH없음-WinGet모듈없음-20261203"
+        },
+        {
+          "name": "InstallONE-PC04",
+          "state": "Off",
+          "baseline": "처음준비-SSH없음-WinGet모듈없음-20261203"
+        }
+      ],
+      "application_or_vm_started_after_reset": false
+    },
+    "current_live_ai_verified": false,
+    "current_real_vm_install_verified": false,
+    "ci_executed_for_this_revision": false,
+    "prior_user_observation": "User reported successful fresh setup/registration and Python installation/search on the four VMs before this validation. Not a new agent-run real installation test.",
+    "not_verified": [
+      "Fresh actual classroom setup/install for all five programs, student-account GUI use and school policy behavior.",
+      "Paid HaiGPT responses and general-purpose language understanding; mock support is a fixed offline demonstration.",
+      "Power loss during Windows changes, prolonged load and every possible obfuscated secret."
+    ],
+    "deployment_verdict": "Local checks passed; proceed with requested integration push and PR checks before merging main/test. No GitHub Release.",
+    "evidence_directory": "runtime/validation-publish-20261203 (ignored protected local evidence)",
+    "secret_scan": {
+      "files": 209,
+      "findings": [],
+      "test_fixture_matches": [
+        {
+          "file": "development/tests/test_ai_security.py",
+          "line": 36,
+          "pattern": "private_key"
+        }
+      ],
+      "configured_key_matches": 0,
+      "scope": "Tracked/candidate files; exact configured API key plus private-key/GitHub/AWS/API token patterns; binary payloads checked for exact key and bundle allowlist."
+    }
   },
   "historical_snapshot_note": "The remaining fields record earlier revisions. Current counts and limits are in latest_validation. Previous ignored local test artifacts were removed at user request.",
   "handoff_date_kst": "2026-11-30",
@@ -139,7 +199,7 @@
     "development/COMPARISON.md": "2594c6bf88a47ab9e96e5362976cb327a47bcbc5eb4847d5a009f57055467b46",
     "development/CONTEXT.md": "9b1d2dad96862318b3bf5904f66d8e02bfc919d2ddaa043dc0a599a498dfb4ec",
     "development/README.md": "6ac64a869d7504de97b7d92652f57ae8dd424a300bb1d28803d838b9b246da7f",
-    "development/VM_TEST.md": "8aa56f719556f05c03982e65c7692b09dba3cbd943f87ae39e8b033e83252194",
+    "development/VM_TEST.md": "e75c2728ecaa7b6190a9fd17579ae1b7a36ffa68a50bd989ef4bfa5eef264277",
     "development/frontend/.node-version": "2a4a3fac7ea8694f168266bd3a930b3fc5faa6e503d577d99c024f74582e4cb5",
     "development/frontend/eslint.config.js": "25e3103a27847c21b4bb511846fb05d14281c3ae829c99cf85eba534bd29b23d",
     "development/frontend/index.html": "dfc1abad0562427d6281e4eddf7bd3f3b73a5cd64e6ebc7ba98a03403a39051e",
@@ -163,7 +223,7 @@
     "development/frontend/vite.config.js": "e1eefd0ed1639c88d1213884ef760516884db9e168190e223fee6b063ad3e088",
     "development/installone/__init__.py": "af802064e209db600ac3ef6bae0618605559fe848bbd72f519de50f6bc640902",
     "development/installone/ai.py": "9f8cfac3fb0800aef050766a363daef34b5b1b465b997104cc292aea261c9a4e",
-    "development/installone/executors.py": "fadb11b79058d27e95e642a78c2eaadd79ff0261994eaf0dce650afee313fd69",
+    "development/installone/executors.py": "29ddb8fa4a44ca93715fac2e2b5dda280e227cb4fc193064a04e56ec1bff9ef4",
     "development/installone/models.py": "b746ee2668fdd42cff2fdf905765eee70f09af7ffe775db81d8ef270f1ec4c74",
     "development/installone/onboarding.py": "15512cb99438f06ae9fcf3b7d9591c9330f7c22694e960b7fd7e71dfc70f0e44",
     "development/installone/service.py": "5595a25b55ca8299ccf544f6729b7093594df33f5e0a2ce50ac697ef31f003a6",
@@ -173,7 +233,7 @@
     "development/requirements.lock.txt": "bb29d0f10d95d873993cd3196a6a69d55f461757d18adee14ebfa0d9ccd73ede",
     "development/requirements.txt": "e37ea25076e50279b49487e58f24ed46a48f7d8e4f4e242b032e404f1c3bcb17",
     "development/scripts/check_haigpt.py": "0646e253ea3f3d89487a0d9771eaae9368e6393398dca130403fcefe4b435dde",
-    "development/scripts/prepare_pc.ps1": "ae12eb7e5a08dec5fa9a1128a0ec6b4376ba637bd5085c5536c76892d09c6a0e",
+    "development/scripts/prepare_pc.ps1": "fb86cbdc4d83e6519cb7fcf80884edf9c02ad53151ae869284c08c3c85148107",
     "development/scripts/python_task.ps1": "410a7b27e32bc8619b08aa5f1f7cc2213750db1398303587b224bc701cb5123f",
     "development/scripts/run_ui_smoke.py": "b3cee38ea92943ebb5bc16f28175f68819e2005093dc42107b43827083109b8d",
     "development/scripts/smoke_haigpt.py": "69089739463fdd009adb03c5ebc349d2bb892b8914ba4f02c01e8d94d1f04480",
@@ -182,8 +242,8 @@
     "development/tests/test_ai.py": "1c25ec228fccc810262c1298a4fd13abdf18cb64201b3bfeefd8ba4c7fa7a33e",
     "development/tests/test_integration.py": "7d91a7fe2ea08b045fc806d723dadf05227b347e39070660caaa81b1906ac912",
     "development/tests/test_programs.py": "222557b3db26bdd8311fc3a61183dc66a7054a08ec7dcf61078314b3a181b599",
-    "development/tests/test_remote.py": "3311f68bf2e890a05fdcfca46b8c3622373e8da17a79aeb58a1831616ee8f03c",
-    "development/tests/test_scripts.py": "3faeed467f2d017e6c8eee9799610978353528c5cd3916ef5a2a5428d0ffc16f",
+    "development/tests/test_remote.py": "be80a05cdb19b6fb577b90297e20cff3e8f2e4318cef76a75843962200bf9b19",
+    "development/tests/test_scripts.py": "1b5bdb38fb29226601a1f944d62978c1505d3e79500de4187d7da80395dd8042",
     "development/tests/test_security.py": "c95b002db09e67f937c9b25ecf44be1d96de0f15f0485ac58a86dd88b835ae45",
     ".github/ISSUE_TEMPLATE/bug.md": "a5b16d03e1454c6e9dc5aac48cae4a9b9695642fddc176cfa032d3d63bb1eb87",
     ".github/ISSUE_TEMPLATE/task.md": "7cd070a5ee5aca2d1b5f030eddb51634ef9f237ffda63b728b4b94e1d5d4202a",
@@ -959,5 +1019,92 @@
       ],
       "scope": "Private key headers and GitHub/AWS token patterns in tracked and candidate text files"
     }
+  },
+  "previous_validation_20261203_ssh_owner": {
+    "handoff_date_kst": "2026-12-03",
+    "branch": "integration/fr01",
+    "base_commit": "5da91a959889d1dfdf45e566d56bc7e069352627",
+    "source_sha256": "6c4ccda0604f32aafb2d3e5c2bca9ece1470bd5fade07af5357c51b870789458",
+    "prepare_sha256": "0e5fee716315880ff4940990dc0af1ad59eb0014ac3a61a402ee6f85c3e05bca",
+    "change": "Set Administrators group ownership as well as restricted DACL for protected target preparation files.",
+    "diagnosis": {
+      "observed": "VM1 service terminated at startup; all three generated private host keys were owned by the individual local user.",
+      "code_defect": "Set-PrivateAcl previously set only the DACL. Interactive sshd validation accepts the current user owner, while the LocalSystem service does not.",
+      "reference": "https://github.com/PowerShell/Win32-OpenSSH/wiki/Security-protection-of-various-files-in-win32-openssh",
+      "method": "Read-only inspection of existing offline VM disk ACLs and saved event logs; source review. No new VM execution."
+    },
+    "execution_tests_run": false,
+    "execution_tests_note": "User requested that the agent stop testing. Updated regression assertions were not executed locally. User will test from the untouched preparation baseline.",
+    "regression_change": "Existing real ACL regression now starts with an individual user owner and requires Administrators ownership for both files and directories; untrusted-owner rejection remains.",
+    "exe": {
+      "build_completed": true,
+      "script_bytes_match_source": true,
+      "file_count": 103,
+      "archive": "InstallONE-Windows-6c4ccda0604f.zip",
+      "archive_sha256": "7c31ed5ec6806b96e015f855a5289c5bdbc47ecbc3ab2e0b609a0ad80c005da1",
+      "manager_self_check": false,
+      "target_self_check": false,
+      "source_sha256": "6c4ccda0604f32aafb2d3e5c2bca9ece1470bd5fade07af5357c51b870789458",
+      "prepare_sha256": "0e5fee716315880ff4940990dc0af1ad59eb0014ac3a61a402ee6f85c3e05bca"
+    },
+    "user_test_baseline": {
+      "vm_count": 4,
+      "state": "Off; existing pre-SSH/pre-WinGet-module checkpoints",
+      "app_installer": "Protected stock Windows App Installer remains present.",
+      "controller_env_and_keys": "Preserved; create a new target setup ZIP from the updated manager EXE."
+    },
+    "current_real_vm_install_verified": false,
+    "deployment_verdict": "OWNER FIX PACKAGED; USER FIRST-PREPARATION TEST PENDING. No GitHub Release.",
+    "not_verified": [
+      "Actual setup completion, registration JSON creation, and SSH login after this fix.",
+      "Local automated tests were not rerun at the user request. Existing CI runs independently on push."
+    ],
+    "evidence_directory": "runtime/sshd-start-20261203 (ignored local evidence)"
+  },
+  "previous_validation_20261203_mock_support": {
+    "handoff_date_kst": "2026-12-03",
+    "branch": "integration/fr01",
+    "base_commit": "a71fe29857080cb764071693b1ef133f1298b2af",
+    "working_tree_only": true,
+    "committed_or_pushed": false,
+    "source_sha256": "cea143227fc0466954464d43d297ca3db5a756aa583e7fbe5dc9166b043bb0b6",
+    "prepare_sha256": "8c3874bbc900c48f454aaf3a254830f43c030564483606ba26ae9f9c817c8aa5",
+    "observed_before_fix": "All four mock support prompts returned the same status list, including after seat 4 was reconciled to not_installed.",
+    "changes": [
+      "Separate explanation, single next action, recent comparison and structured FAQ views.",
+      "Use completed recheck results and compatible later outcomes; do not send recovered PCs to reinstall.",
+      "Distinguish observed failures from unknown causes; state when comparison history or matching conditions are missing."
+    ],
+    "execution_tests_run": false,
+    "static_checks": [
+      "Python syntax parse without execution",
+      "git diff --check",
+      "Both EXE builds",
+      "Bundle/source digest and embedded setup bytes match; private files excluded"
+    ],
+    "exe": {
+      "build_completed": true,
+      "file_count": 104,
+      "script_bytes_match_source": true,
+      "archive": "InstallONE-Windows-cea143227fc0.zip",
+      "archive_sha256": "32935f5296b0930662d2c385a1e1765bd12f46cd02a62fb5cf8951828c8ed34c",
+      "manager_self_check": false,
+      "target_self_check": false,
+      "source_sha256": "cea143227fc0466954464d43d297ca3db5a756aa583e7fbe5dc9166b043bb0b6",
+      "prepare_sha256": "8c3874bbc900c48f454aaf3a254830f43c030564483606ba26ae9f9c817c8aa5"
+    },
+    "reset": {
+      "controller_runtime_backed_up_and_removed": true,
+      "env_hash_unchanged": true,
+      "vm_count": 4,
+      "baseline": "No OpenSSH server/client, WinGet preparation module or InstallONE stamp; protected Windows App Installer remains.",
+      "application_or_vm_started_after_reset": false
+    },
+    "not_verified": [
+      "New support branches through the running app; written regression tests were not executed at user request.",
+      "Mock support remains a fixed offline demonstration, not general-purpose language understanding or real diagnosis."
+    ],
+    "deployment_verdict": "LOCAL MOCK SUPPORT FIX PACKAGED; RESET COMPLETE; USER TEST PENDING. No commit/push.",
+    "evidence_directory": "runtime/mock-support-20261203 (ignored protected local evidence)"
   }
 }

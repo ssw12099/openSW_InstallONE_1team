@@ -8,7 +8,7 @@ import re
 import socket
 import subprocess
 from .settings import ASSETS
-from .models import MOCK_PACKAGES, ProgramInput, WINGET_MSI_RELEASES
+from .models import MOCK_PACKAGES, ProgramInput, WINGET_MSI_RELEASES, launch_info
 
 
 VERIFICATION_MESSAGES = {
@@ -17,14 +17,26 @@ VERIFICATION_MESSAGES = {
     'inventory_ambiguous': '설치 목록에 같은 패키지가 여러 개 있어 하나의 설치로 확인할 수 없습니다.',
     'scope_unverified': '설치 목록 버전은 확인했지만 요청한 사용자 범위의 제품 코드·버전을 확인하지 못했습니다. 잘못된 범위에 설치됐다는 뜻은 아닙니다.',
     'shortcut_failed': '설치는 확인했지만 시작 메뉴 바로가기를 준비하지 못했습니다. 기존 바로가기와 설치 경로를 확인하세요.',
+    'launch_failed': '설치는 확인했지만 시작 메뉴·명령 실행 경로를 준비하지 못했습니다. 기존 바로가기·설치 위치·환경 변수 권한을 확인하세요.',
+}
+
+CONNECTION_MESSAGES = {
+    'connection_timeout': 'SSH 연결 시간이 초과됐습니다. 대상 주소·22번 포트·방화벽 허용 주소를 확인하세요. 전원 상태는 단정할 수 없습니다.',
+    'connection_refused': '대상에서 SSH 연결을 거부했습니다. SSH 서비스와 22번 포트 수신 상태를 확인하세요.',
+    'connection_closed': 'SSH 연결이 도중에 끊겼습니다. 대상 PC의 OpenSSH 로그와 보안 정책을 확인하세요.',
+    'network_unreachable': '대상 주소로 가는 네트워크 경로를 찾지 못했습니다. IP·네트워크 연결을 확인하세요.',
+    'response_timeout': 'SSH 명령의 응답 대기 시간을 초과했습니다. 대상 PC의 서비스·처리 상태를 확인하세요.',
+    'ssh_start_failed': '관리 PC에서 SSH 실행 파일을 시작하지 못했습니다. OpenSSH 클라이언트 설치·실행 권한을 확인하세요.',
 }
 
 
 class MockExecutor:
     def __init__(self, scenarios=None):
-        self.scenarios = scenarios or {}
+        self.scenarios = {2: 'mock_reused', 3: 'connection_failed', 4: 'verification_failed'} if scenarios is None else scenarios
 
     def readiness(self, device, profile):
+        if self.scenarios.get(device['seat']) == 'connection_failed':
+            return {'status': 'connection_failed', 'message': '체험 예시: PC가 응답하지 않아 연결하지 못했습니다.'}
         return {'status': 'mock_ready', 'message': '모의 준비 상태. 실제 연결·인증·권한·다운로드 미검증.'}
 
     def search(self, device, query):
@@ -32,17 +44,29 @@ class MockExecutor:
         return [dict(name=n, package_id=i, versions=[v]) for n, i, v in MOCK_PACKAGES if query.lower() in (n + ' ' + i).lower()]
 
     def run(self, device, profile, emit):
-        for stage, message in [('connection', '모의 연결'), ('preflight', '모의 사전 확인'),
-                               ('install', '모의 설치'), ('verification', '모의 버전·예제·pip 검사')]:
-            emit(stage, message)
         status = self.scenarios.get(device['seat'], 'mock_installed')
+        emit('connection', '체험: PC 연결 확인')
+        if status == 'connection_failed':
+            return {'status': status, 'reason': 'connection_failed', 'message': '체험 예시: PC가 응답하지 않아 설치를 시작하지 못했습니다. PC 연결 화면에서 상태를 확인하세요.'}
+        emit('preflight', '체험: 기존 프로그램 확인')
+        if status != 'mock_reused':
+            emit('install', '체험: 프로그램 설치')
+        if status in ('mock_installed', 'mock_reused', 'verification_failed'):
+            emit('verification', '체험: 설치 결과 확인')
+        if status not in ('mock_installed', 'mock_reused'):
+            reason, message = {
+                'verification_failed': ('launch_failed', '체험 예시: 프로그램은 설치됐지만 바로가기를 만들지 못했습니다. 설치 상태 다시 확인을 눌러 후속 과정을 체험하세요.'),
+                'install_failed': ('install_failed', '체험 예시: 설치를 마치지 못했습니다.'),
+                'needs_review': ('busy', '체험 예시: 응답이 끊겨 설치가 끝났는지 다시 확인해야 합니다.'),
+            }.get(status, (status, '체험 예시: 상태 확인이 필요합니다.'))
+            return {'status': status, 'reason': reason, 'message': message}
         return {'status': status, 'version': profile['version'], 'example': '42' if profile.get('engine') != 'winget' else '', 'pip': 'mock' if profile.get('engine') != 'winget' else '',
                 'verification': profile.get('verification', 'python_runtime'),
-                'student_verified': False, 'message': '모의 결과. 실제 PC 접속·설치·검증 없음.'}
+                'student_verified': False, 'message': '체험 예시: 새로 설치했습니다.' if status == 'mock_installed' else '체험 예시: 이미 설치된 프로그램을 그대로 사용합니다.'}
 
     def reconcile(self, device, profile, emit):
         emit('reconcile', '모의 상태 재조회')
-        return {'status': 'not_installed', 'message': '모의 작업 잠금 해제. 새 계획을 확인하세요.'}
+        return {'status': 'not_installed', 'message': '체험 예시: 다시 확인했지만 사용할 수 있는 설치를 찾지 못했습니다. 새 설치 계획을 만들 수 있습니다. 실제 PC는 조회하지 않았습니다.'}
 
 
 class SSHExecutor:
@@ -88,6 +112,7 @@ class SSHExecutor:
         config.update(device_uuid=device['device_uuid'], action=action)
         encoded_config = base64.b64encode(json.dumps(config).encode()).decode()
         script = "$config = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encoded_config + "')) | ConvertFrom-Json\n"
+        script += (ASSETS / 'scripts/launch_tools.ps1').read_text(encoding='utf-8-sig') + '\n'
         script += (ASSETS / 'scripts' / ('winget_task.ps1' if is_winget else 'python_task.ps1')).read_text(encoding='utf-8-sig')
         # Windows OpenSSH's default cmd shell limits command length; compress the fixed script.
         compressed = base64.b64encode(gzip.compress(script.encode(), mtime=0)).decode()
@@ -110,6 +135,13 @@ class SSHExecutor:
                     return {'status': 'unknown'}
                 error = completed.stderr.lower()
                 kind = 'authentication_failed' if 'permission denied' in error else ('host_key_failed' if 'host key' in error else 'connection_failed')
+                if kind == 'connection_failed':
+                    # Show fixed explanations, never untrusted banners, paths or raw stderr.
+                    for text, reason in (('timed out', 'connection_timeout'), ('connection refused', 'connection_refused'),
+                                         ('connection reset', 'connection_closed'), ('connection closed', 'connection_closed'),
+                                         ('no route to host', 'network_unreachable'), ('network is unreachable', 'network_unreachable')):
+                        if text in error:
+                            return {'status': kind, 'reason': reason}
                 return {'status': kind}
             if completed.returncode != 0 or len(completed.stdout) > 20000:
                 return {'status': 'unknown'}
@@ -131,6 +163,8 @@ class SSHExecutor:
             if value.get('status') not in allowed:
                 return {'status': 'unknown'}
             if value['status'] in ('verified', 'installed', 'reused'):
+                if launch_info(profile) and action == 'install' and value.get('launch_ready') is not True:
+                    return {'status': 'verification_failed', 'reason': 'launch_failed', 'message': VERIFICATION_MESSAGES['launch_failed']}
                 exit_code = value.get('installer_exit_code')
                 if exit_code is not None and (type(exit_code) is not int or exit_code != 0):
                     return {'status': 'verification_failed'}
@@ -150,6 +184,10 @@ class SSHExecutor:
                     return {'status': 'verification_failed'}
             result = {key: value[key] for key in ('status', 'device_uuid', 'package_id', 'version', 'example', 'pip', 'scope',
                     'verification', 'scope_verified', 'student_verified', 'installer_exit_code') if key in value}
+            if type(value.get('launch_ready')) is bool:
+                result['launch_ready'] = value['launch_ready']
+            if not is_winget and value['status'] == 'verification_failed' and value.get('reason') == 'launch_failed':
+                result.update(reason='launch_failed', message=VERIFICATION_MESSAGES['launch_failed'])
             if release and value['status'] in ('verified', 'installed', 'reused'):
                 result.update(expected_version=profile['version'], version_mapping_verified=True)
             if is_winget and value['status'] in ('invalid', 'verification_failed'):
@@ -165,7 +203,11 @@ class SSHExecutor:
                     if reason == 'version_mismatch':
                         result['message'] += f" 요청: {profile['version']} / 조회: {version or '미확인'}."
             return result
-        except (subprocess.TimeoutExpired, OSError, ValueError, TypeError):
+        except subprocess.TimeoutExpired:
+            return {'status': 'unknown', 'reason': 'response_timeout'}
+        except OSError:
+            return {'status': 'unknown', 'reason': 'ssh_start_failed'}
+        except (ValueError, TypeError):
             return {'status': 'unknown'}
 
     def search(self, device, query):
@@ -184,7 +226,8 @@ class SSHExecutor:
                   'configuration_error': '승인 대상·로컬 자격 증명·호스트 주소 설정을 확인하세요.',
                   'package_manager_missing': 'PC 준비 도구에서 프로그램 설치 기능(WinGet)을 준비하세요.',
                   'busy': '진행 중이거나 이전 실행 표시가 남아 있습니다. 관리자 확인 필요.'}
-        return {**value, 'message': labels.get(value['status'], '연결/준비 상태 미확인. 네트워크·서비스·정책을 점검하세요. 전원 상태는 단정할 수 없습니다.')}
+        message = CONNECTION_MESSAGES.get(value.get('reason')) or labels.get(value['status'], '연결/준비 상태 미확인. 네트워크·서비스·정책을 점검하세요. 전원 상태는 단정할 수 없습니다.')
+        return {**value, 'message': message}
 
     def run(self, device, profile, emit):
         if profile.get('dependencies'):
@@ -195,16 +238,18 @@ class SSHExecutor:
             return {'status': 'needs_review' if ready['status'] in ('busy', 'unknown') else 'connection_failed',
                     'reason': ready['status'], 'message': ready['message']}
         checks = '패키지 ID·설치 목록 버전' if profile.get('engine') == 'winget' else '버전·예제 42·pip'
+        if launch_info(profile):
+            checks += '·시작 메뉴·PATH'
         emit('preflight', '기존 ' + checks + ' 확인 (최대 45초)')
         probe = self.call(device, profile, 'probe')
-        portable_shortcut = profile.get('package_id') in ('EclipseFoundation.Eclipse.Java', 'ArduinoSA.IDE.stable')
-        if probe['status'] == 'verified' and not portable_shortcut:
+        needs_launch = bool(launch_info(profile)) and probe.get('launch_ready') is not True
+        if probe['status'] == 'verified' and not needs_launch:
             return {**probe, 'status': 'reused', 'message': '기존 설치 재사용. ' + checks + ' 확인. 학생 계정 사용은 별도 확인.'}
         if probe['status'] in ('invalid', 'verification_failed'):
             return {**probe, 'status': 'verification_failed', 'message': probe.get('message', '기존 전용 경로 검증 실패. 덮어쓰지 않았습니다.')}
-        if probe['status'] != 'missing' and not (probe['status'] == 'verified' and portable_shortcut):
+        if probe['status'] != 'missing' and not (probe['status'] == 'verified' and needs_launch):
             return {'status': 'needs_review', 'reason': probe['status'], 'message': '기존 설치 상태 불명. 설치 명령을 보내지 않았습니다.'}
-        emit('install', '기존 설치 확인 및 시작 메뉴 준비' if probe['status'] == 'verified' else '등록한 출처에서 다운로드·설치 요청 (최대 900초, 세부 진행률 미수집)')
+        emit('install', '기존 설치의 시작 메뉴·명령 실행 경로 준비' if probe['status'] == 'verified' else '등록한 출처에서 다운로드·설치 요청 (최대 900초, 세부 진행률 미수집)')
         result = self.call(device, profile, 'install', timeout=900)
         emit('verification', checks + ' 결과 확인')
         if result['status'] == 'reboot_required':
@@ -220,6 +265,8 @@ class SSHExecutor:
         if profile.get('dependencies'):
             return self.bundle(device, profile, emit, review=True)
         result = self.call(device, profile, 'probe')
+        if result['status'] == 'verified' and launch_info(profile) and result.get('launch_ready') is not True:
+            return {**result, 'status': 'verification_failed', 'reason': 'launch_failed', 'message': VERIFICATION_MESSAGES['launch_failed']}
         if result['status'] == 'verified':
             return {**result, 'status': 'verified_after_review', 'message': '별도 조회에서 검증 완료. 신규/재사용 구분은 미확정.'}
         if result['status'] == 'missing':
@@ -250,5 +297,5 @@ class SSHExecutor:
                   else 'installed' if any(c['status'] == 'installed' for c in components) else 'reused')
         return dict(status=status, version=profile['version'], package_id=profile['package_id'],
                     verification='package_inventory', scope=profile['scope'], scope_verified=True,
-                    student_verified=False, components=components,
-                    message='JDK 21과 Eclipse의 설치 목록·버전·범위 확인. IDE 실행과 프로젝트 JDK 선택은 별도 확인.')
+                    student_verified=False, components=components, launch_ready=components[-1].get('launch_ready') is True,
+                    message='JDK 21과 Eclipse의 설치 목록·버전·범위, Eclipse 시작 메뉴·PATH 확인. IDE 실행과 프로젝트 JDK 선택은 별도 확인.')

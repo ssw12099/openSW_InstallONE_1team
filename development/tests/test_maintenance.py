@@ -128,7 +128,7 @@ class MaintenanceTests(unittest.TestCase):
         for name in ('server.py', 'desktop.py', 'pc_setup.py', 'requirements.txt',
                      'requirements.lock.txt', '.env.example', 'README.md', 'OPERATIONS.md', 'VM_TEST.md',
                      'installone/__init__.py', 'scripts/prepare_pc.ps1', 'scripts/python_task.ps1',
-                     'scripts/winget_task.ps1', 'frontend/package-lock.json', 'frontend/dist/index.html'):
+                     'scripts/winget_task.ps1', 'scripts/launch_tools.ps1', 'frontend/package-lock.json', 'frontend/dist/index.html'):
             path = self.root / name
             path.parent.mkdir(exist_ok=True, parents=True)
             path.write_text('fixture')

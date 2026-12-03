@@ -48,7 +48,7 @@ class APITests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.path = Path(self.tmp.name) / 'test.sqlite3'
         self.settings = Settings(env_path=Path(self.tmp.name) / '.env')
-        self.app = create_app(self.path, self.settings)
+        self.app = create_app(self.path, self.settings, executor=MockExecutor({}))
         self.client = TestClient(self.app, base_url='http://127.0.0.1:8765')
         self.client.__enter__()
         login(self.client)
@@ -337,7 +337,7 @@ class APITests(unittest.TestCase):
     def test_strict_ai_result_and_no_silent_subset(self):
         for changes, state in [({'seats': [True]}, 'ai_error'), ({'seats': ['1']}, 'ai_error'),
                                ({'seats': [1, 99]}, 'clarify'), ({'profile': 'shell'}, 'unsupported'),
-                               ({'version': '3.12.10'}, 'clarify'), ({'scope': 'machine'}, 'clarify'),
+                               ({'version': '3.12.10'}, 'clarify'), ({'scope': 'remote_user'}, 'clarify'),
                                ({'command': 'whoami'}, 'ai_error')]:
             raw = parsed(); raw.update(changes)
             self.service.interpreter = Mock(interpret=Mock(return_value=raw))
@@ -381,8 +381,30 @@ class APITests(unittest.TestCase):
         self.assertEqual(result['summary']['real_success'], 0)
         self.assertEqual(result['summary']['mock_success'], 2)
         self.assertEqual(result['summary']['completed'], 4)
-        self.assertGreaterEqual(len(result['events']), 20)
+        failed_id = result['results'][1]['device_id']
+        reused_id = result['results'][3]['device_id']
+        self.assertNotIn('install', [e['stage'] for e in result['events'] if e['device_id'] in (failed_id, reused_id)])
+        self.assertNotIn('version', result['results'][1]['detail'])
         self.assertEqual(self.client.get('/api/jobs').json()[0]['id'], job)
+
+    def test_default_demo_has_four_outcomes_and_read_only_followup(self):
+        self.service.executor = MockExecutor()
+        job = self.execute(self.plan())
+        result = self.finish(job)
+        self.assertEqual([r['status'] for r in result['results']], ['mock_installed', 'mock_reused', 'connection_failed', 'verification_failed'])
+        self.assertEqual(result['summary']['mock_success'], 2)
+        self.assertEqual(result['summary']['real_success'], 0)
+        self.assertEqual(result['summary']['completed'], 4)
+        answer = self.plan('이 작업의 결과와 원인을 분석해줘', job_id=job)
+        self.assertEqual(answer['status'], 'answer')
+        self.assertIn('3번 PC: 연결 실패', answer['question'])
+        self.assertIn('4번 PC: 설치 검증 실패', answer['question'])
+        self.assertIn('실제 PC 상태는 아닙니다', answer['question'])
+        self.assertEqual(self.service.store.job(job)['results'], result['results'])
+        self.post(f"/jobs/{job}/devices/{result['results'][3]['device_id']}/reconcile", {})
+        reviewed = self.finish(job)
+        self.assertEqual(reviewed['results'][3]['status'], 'not_installed')
+        self.assertEqual(reviewed['summary']['real_success'], 0)
 
     def test_concurrent_duplicate_and_overlapping_plan(self):
         gate = threading.Event()
@@ -444,7 +466,7 @@ class APITests(unittest.TestCase):
     def test_profile_changes_invalidate_confirmation(self):
         plan = self.plan()
         self.post('/plans/confirm', self.ref(plan))
-        self.post('/profile', {'version': '3.14.7', 'scope': 'machine'})
+        self.post('/profile', {'version': '3.14.7', 'scope': 'remote_user'})
         self.post('/jobs', self.ref(plan), 409)
 
     def test_all_seats_plan_invalidated_when_registry_grows(self):
@@ -689,7 +711,7 @@ class APITests(unittest.TestCase):
         self.service.executor = MockExecutor({4:'connection_failed'})
         old = self.execute(self.plan())
         self.finish(old)
-        self.service.executor = MockExecutor()
+        self.service.executor = MockExecutor({})
         recovered = self.execute(self.plan('4번 Python 설치'))
         recovery = self.finish(recovered)
         # Later work on other seats must not push this PC's recovery outside a global history limit.
@@ -754,7 +776,7 @@ class APITests(unittest.TestCase):
                 if change == 'lab': snapshot['lab_id'] = 'another-lab'
                 if change == 'program': snapshot['profile']['id'] = 'another-program'
                 if change == 'version': snapshot['profile']['version'] = '3.14.8'
-                if change == 'scope': snapshot['profile']['scope'] = 'machine'
+                if change == 'scope': snapshot['profile']['scope'] = 'remote_user'
                 if change == 'connection': snapshot['devices'][0]['credential_id'] = 'another-account'
                 if change == 'registration': db.execute('UPDATE devices SET device_uuid=? WHERE id=?', (str(uuid.uuid4()), later['results'][0]['device_id']))
                 if change == 'reregistered': snapshot['devices'][0]['id'] = 'new-registration-id'
@@ -891,7 +913,7 @@ class APITests(unittest.TestCase):
         self.assertEqual(set(plan['plan']['configuration']), {device})
         credentials['another-pc'] = {**credentials['lab'], 'user':'another'}
         payload = dict(status='verified', device_uuid=data['device_uuid'], version='3.14.7', example='42',
-                       pip='26.2.1', scope='remote_user', student_verified=False)
+                       pip='26.2.1', scope='machine', student_verified=False, launch_ready=True)
         runner = Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(payload), ''))
         self.service.executor = SSHExecutor(self.settings, runner=runner)
         self.post(f'/jobs/{job}/devices/{device}/reconcile', {})
@@ -921,7 +943,7 @@ class APITests(unittest.TestCase):
             for scope_verified in (False, True, None):
                 with self.subTest(status=remote_status, scope_verified=scope_verified):
                     payload = dict(status=remote_status, device_uuid=device['device_uuid'], package_id=profile['package_id'],
-                                   version=profile['version'], scope='machine', verification='package_inventory', student_verified=False)
+                                   version=profile['version'], scope='machine', verification='package_inventory', student_verified=False, launch_ready=True)
                     if scope_verified is not None:
                         payload['scope_verified'] = scope_verified
                     stages = ('ready',) if remote_status == 'verified' else ('ready', 'missing')
@@ -952,7 +974,7 @@ class APITests(unittest.TestCase):
         def reply(status, part):
             return subprocess.CompletedProcess([], 0, json.dumps(dict(status=status, device_uuid=device['device_uuid'],
                 package_id=part['package_id'], version=part['version'], scope=part['scope'],
-                verification='package_inventory', scope_verified=True, student_verified=False,
+                verification='package_inventory', scope_verified=True, student_verified=False, launch_ready=True,
                 product_code='{EDA66F05-1E77-48BF-96D1-D74358434223}' if part is jdk else '')), '')
         runner = Mock(side_effect=[reply(s, p) for s, p in [('ready',jdk), ('missing',jdk), ('installed',jdk),
                                                           ('ready',profile), ('missing',profile), ('unknown',profile), ('busy',profile)]])
@@ -994,7 +1016,7 @@ class APITests(unittest.TestCase):
             db.execute('UPDATE profiles SET data=? WHERE id=?', (dump(profile), identifier))
         jdk = profile['dependencies'][0]
         payload = dict(status='verification_failed', device_uuid=device['device_uuid'], package_id=jdk['package_id'],
-                       version='21.0.13.10002', reason='version_mismatch', scope='machine', verification='package_inventory', student_verified=False)
+                       version='21.0.13.10002', reason='version_mismatch', scope='machine', verification='package_inventory', student_verified=False, launch_ready=True)
         responses = [dict(status=s, device_uuid=device['device_uuid']) for s in ('ready', 'missing')] + [payload]
         runner = Mock(side_effect=[subprocess.CompletedProcess([], 0, json.dumps(r), '') for r in responses])
         self.service.executor = SSHExecutor(self.settings, runner=runner)
@@ -1084,7 +1106,7 @@ class APITests(unittest.TestCase):
         with self.service.store.connect(write=True) as db:
             db.execute('UPDATE plans SET snapshot=? WHERE id=(SELECT plan_id FROM jobs WHERE id=?)', (dump(snapshot), job))
         payload = dict(status='verified', device_uuid=device['device_uuid'], version='3.14.7', example='42',
-                       pip='26.2.1', scope='remote_user', student_verified=False)
+                       pip='26.2.1', scope='machine', student_verified=False, launch_ready=True)
         runner = Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(payload), ''))
         self.service.executor = SSHExecutor(self.settings, runner=runner)
         with patch.object(SSHExecutor, 'run', side_effect=AssertionError('Requery must never install')):

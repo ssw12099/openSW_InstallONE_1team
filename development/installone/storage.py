@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import sqlite3
 import uuid
-from .models import default_programs, profile_data
+from .models import default_programs, profile_data, launch_info
 
 
 class Conflict(ValueError):
@@ -209,6 +209,7 @@ class Store:
             job = {k:row[k] for k in ('id', 'plan_id', 'mode', 'state', 'created')}
             plan = json.loads(row['snapshot'])
             job['plan'] = {'lab_id': plan['lab_id'], 'profile': plan['profile']} if summary else plan
+            job['launch'] = launch_info(plan['profile'])
             states = counts[job['id']]
             job['summary'] = {
                 'total': sum(states.values()),

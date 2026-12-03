@@ -5,7 +5,7 @@ from datetime import datetime
 import json
 import re
 from .ai import AIError, Interpreter, reject_secrets
-from .models import AIResult
+from .models import AIResult, launch_info
 from .executors import SSHExecutor, VERIFICATION_MESSAGES
 from .settings import digest
 from .storage import Conflict, dump, now, uid
@@ -50,7 +50,7 @@ class Service:
             evidence['example'] = '42'
         if type(detail.get('installer_exit_code')) is int:
             evidence['installer_exit_code'] = detail['installer_exit_code']
-        for key in ('scope_verified', 'student_verified', 'version_mapping_verified'):
+        for key in ('scope_verified', 'student_verified', 'version_mapping_verified', 'launch_ready'):
             if type(detail.get(key)) is bool:
                 evidence[key] = detail[key]
         if detail.get('verification') == 'package_inventory':
@@ -67,6 +67,8 @@ class Service:
                 component_evidence['reason'] = component['reason']
             if type(component.get('scope_verified')) is bool:
                 component_evidence['scope_verified'] = component['scope_verified']
+            if type(component.get('launch_ready')) is bool:
+                component_evidence['launch_ready'] = component['launch_ready']
             if component.get('version_mapping_verified') is True:
                 component_evidence['version_mapping_verified'] = True
             components.append(component_evidence)
@@ -92,7 +94,8 @@ class Service:
         # Allowlisted evidence only; raw messages, addresses, paths and credentials stay local.
         context = dict(mode=row['mode'], state=row['state'], observed_at=now(), created=row['created'],
                     last_event_at=last, elapsed_seconds=elapsed, counts=dict(Counter(r['status'] for r in results)),
-                    profile={k:plan['profile'][k] for k in ('id','name','version','scope')}, results=results)
+                    profile={k:plan['profile'][k] for k in ('id','name','version','scope')}, results=results,
+                    launch=launch_info(plan['profile']))
         if include_history:
             registered = {d['seat']: d['device_uuid'] for d in db.execute('SELECT seat,device_uuid FROM devices WHERE lab_id=?', (lab,))}
             original = {d['seat']: d for d in plan['devices']}
@@ -117,7 +120,7 @@ class Service:
                 newer_device = json.loads(item['device_snapshot'])
                 result = self.result_context(db, item['job_id'], item)
                 result.update(seat=item['original_seat'], recorded_seat=item['seat'], job_created=item['created'],
-                    profile={k:newer[k] for k in ('id','name','version','scope')},
+                    profile={k:newer[k] for k in ('id','name','version','scope')}, launch=launch_info(newer),
                     same_profile=all(plan['profile'].get(k) == newer.get(k) for k in ('id','version','scope','engine','package_id','executable','dependencies')),
                     same_connection=original[item['original_seat']]['credential_id'] == newer_device['credential_id'])
                 context['later_results'].append(result)

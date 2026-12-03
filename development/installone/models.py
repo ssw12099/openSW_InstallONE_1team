@@ -1,5 +1,6 @@
 """Trust-boundary contracts; no client or AI field can contain executable code."""
 import ipaddress
+import re
 from typing import Literal
 from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
@@ -53,7 +54,7 @@ class ProfileEdit(StrictModel):
 
 
 def profile_data(edit=None):
-    edit = edit or ProfileEdit(version='3.14.7', scope='remote_user')
+    edit = edit or ProfileEdit(version='3.14.7', scope='machine')
     compact = ''.join(edit.version.split('.')[:2])
     root = '%LOCALAPPDATA%' if edit.scope == 'remote_user' else '%ProgramFiles%'
     return dict(id='python-lab', name='Python 실습환경', **edit.model_dump(),
@@ -63,7 +64,21 @@ def profile_data(edit=None):
                 reuse='전용 경로의 정확한 버전 + 예제 42 + pip, 진행 중 표시 없음',
                 version_check='platform.python_version()', example='print(sum([20,22]))', expected='42',
                 additional_checks=['python -I -m pip --version', '장치 UUID', '학생 계정 별도 확인'],
-                path_changed=False, student_verified=False)
+                path_changed=True, student_verified=False)
+
+
+def launch_info(profile):
+    """Fixed launch guidance only; never send machine-specific paths to the AI."""
+    if profile.get('id') == 'python-lab' and re.fullmatch(r'3\.[1-9][0-9]?\.[0-9]{1,2}', str(profile.get('version', ''))):
+        version = profile['version']
+        root = '%ProgramFiles%' if profile.get('scope') == 'machine' else '%LOCALAPPDATA%'
+        return dict(menu=[f'Python {version} (InstallONE)', f'IDLE {version} (InstallONE)'],
+                    folder=root + '\\InstallONE\\Python' + ''.join(version.split('.')[:2]),
+                    executable='python.exe', command='python')
+    program = {'Git.Git': ('Git Bash', 'git'), 'Microsoft.VisualStudioCode': ('Visual Studio Code', 'code'),
+               'EclipseFoundation.Eclipse.Java': ('Eclipse IDE', 'eclipse'),
+               'ArduinoSA.IDE.stable': ('Arduino IDE', '"Arduino IDE.exe"')}.get(profile.get('package_id'))
+    return dict(menu=[program[0] + ' (InstallONE)'], command=program[1]) if program else None
 
 
 class ProgramInput(StrictModel):

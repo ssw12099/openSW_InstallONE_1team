@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import Transcript from './Transcript';
 import { Monitor, CheckCircle2, CircleAlert, Sparkles, Clock3, Search, ChevronLeft, ChevronRight } from 'lucide-react';
-import { api, date, label, historyOutcome } from '../api';
+import { api, date, label, historyOutcome, resultSummary } from '../api';
 export default function History({ archived, conversations, onResume, jobs, detail, selected, setSelected, busy, run, refresh, onDiscuss }) {
   const [chat, setChat] = useState(null);
   const [query, setQuery] = useState('');
@@ -86,11 +86,20 @@ export default function History({ archived, conversations, onResume, jobs, detai
           <button className={needsHelp ? 'text-button' : 'secondary-button'} disabled={busy || archived} onClick={() => onDiscuss(job)}>{needsHelp ? '직접 질문하기' : '이 작업에 대해 물어보기'}</button>
         </div>
       </div>
-      {job.results.map(result => <article className="result-card" key={result.device_id}><div className="panel-heading"><Monitor size={22}/><h3>{result.seat}번 PC</h3><span className={`status ${result.status}`}>{label(result.status)}</span></div><p>{result.detail.message || job.events.filter(e => e.device_id === result.device_id).at(-1)?.message || '시작을 기다리고 있습니다.'}</p>
-        {['needs_review', 'verification_failed'].includes(result.status) && <div><button className="secondary-button" disabled={busy} onClick={() => run(async () => { await api(`/jobs/${job.id}/devices/${result.device_id}/reconcile`, {}); await refresh(); })}>설치 상태 다시 확인</button><p className="muted">프로그램을 다시 설치하지 않고 현재 설치 상태만 조회합니다.</p></div>}
-        <details><summary>자세한 결과</summary><p>버전: {result.detail.version || '미확인'}<br/>{job.plan.profile.engine === 'winget' ? `확인 방식: 패키지 ID·설치 목록 버전. 요청한 설치 범위: ${result.detail.scope_verified === true ? '설치 식별자·버전 확인' : '미확인'}. 프로그램 실행 기능은 별도 확인.` : `예제: ${result.detail.example || '미확인'} / pip: ${result.detail.pip || '미확인'}`}<br/>학생 계정: 미검증</p>
+      {job.results.map(result => {
+        const events = job.events.filter(e => e.device_id === result.device_id);
+        const complete = ['installed', 'reused', 'verified_after_review'].includes(result.status);
+        return <article className="result-card" key={result.device_id}><div className="panel-heading"><Monitor size={22}/><h3>{result.seat}번 PC</h3><span className={`status ${result.status}`}>{label(result.status)}</span></div>
+        <p>{resultSummary(result, events.at(-1)?.stage)}</p>
+        {['needs_review', 'verification_failed'].includes(result.status) && <button className="secondary-button" disabled={busy} onClick={() => run(async () => { await api(`/jobs/${job.id}/devices/${result.device_id}/reconcile`, {}); await refresh(); })}>설치 상태 다시 확인</button>}
+        {complete && job.mode === 'ssh' && job.launch && result.detail.launch_ready === true && <p className="muted">대상 PC의 시작 메뉴에서 <strong>{job.launch.menu[0]}</strong>를 검색해 열어 주세요.</p>}
+        <details><summary>자세한 결과</summary>
+        {result.detail.message && <p>{result.detail.message}</p>}
+        <p>버전: {result.detail.version || '미확인'}<br/>{job.plan.profile.engine === 'winget' ? `확인 방식: 패키지 ID·설치 목록 버전. 요청한 설치 범위: ${result.detail.scope_verified === true ? '설치 식별자·버전 확인' : '미확인'}. 프로그램 실행 기능은 별도 확인.` : `예제: ${result.detail.example || '미확인'} / pip: ${result.detail.pip || '미확인'}`}<br/>학생 계정: 미검증</p>
+        {complete && job.mode === 'ssh' && job.launch && <p>시작 메뉴 → InstallONE → {job.launch.menu.join(' / ')}<br/>새 명령 프롬프트(CMD): <code>{job.launch.command}</code>{job.launch.folder && <><br/>직접 열기: Win+R → <code>{job.launch.folder}</code> → {job.launch.executable}</>}<br/>{result.detail.launch_ready === true ? '바로가기·명령 실행 경로 등록 확인.' : '바로가기·명령 실행 경로 미확인.'} 이미 열린 터미널은 다시 열어 주세요. 다른 계정에서는 로그아웃·로그인이 필요할 수 있습니다.</p>}
         {result.detail.version_mapping_verified && <p>요청 버전 {result.detail.expected_version}과 조회 버전 {result.detail.version}의 대응 확인. 공식 MSI 정보·제품 코드·설치 범위를 확인했습니다.</p>}
-        {result.detail.components?.map(c => <p key={c.package_id}>{c.name}: {label(c.status)} · 버전 {c.version || '미확인'}{c.version_mapping_verified && <><br/>요청 버전 {c.expected_version}과의 대응 확인. 공식 MSI 정보·제품 코드·설치 범위를 확인했습니다.</>}</p>)}<ol className="events">{job.events.filter(e => e.device_id === result.device_id).map(event => <li key={event.id}><small>{date(event.created)}</small><span>{event.message}</span></li>)}</ol></details></article>)}
+        {result.detail.components?.map(c => <p key={c.package_id}>{c.name}: {label(c.status)} · 버전 {c.version || '미확인'}{c.version_mapping_verified && <><br/>요청 버전 {c.expected_version}과의 대응 확인. 공식 MSI 정보·제품 코드·설치 범위를 확인했습니다.</>}</p>)}<ol className="events">{events.map(event => <li key={event.id}><small>{date(event.created)}</small><span>{event.message}</span></li>)}</ol></details></article>;
+      })}
       {job.conversations?.map(c => <details key={`${job.id}:${c.conversation_id}`} className="saved-chat"><summary>관련 대화 보기 · {c.messages.length}개 메시지</summary><Transcript messages={c.messages}/><button className="text-button" disabled={busy || archived || c.status === 'interpreting'} onClick={() => onResume(c)}>이어서 대화하기</button></details>)}
     </> : <p>{jobs.length ? '작업 결과를 불러오고 있어요…' : '아직 설치 작업이 없습니다.'}</p>}</section></div>;
 }
