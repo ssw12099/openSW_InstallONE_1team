@@ -83,6 +83,7 @@ def main():
         if {t['id'] for t in report['targets_after']} != {t['id'] for t in report['targets_before']}:
             raise RuntimeError('UI test left browser targets behind')
         if completed.returncode:
+            print(completed.stderr[-8000:], file=sys.stderr)
             raise RuntimeError('UI smoke failed; see ' + str(folder/'smoke.log'))
         print(completed.stdout.strip())
     finally:

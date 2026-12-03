@@ -10,7 +10,7 @@
 
 기본 5개 프로그램은 모두 모든 사용자용입니다. 설치 시 시작 메뉴의 `InstallONE` 폴더에 Python·IDLE, Git Bash, Visual Studio Code, Eclipse IDE, Arduino IDE 바로가기를 만들고 각 명령 경로를 PATH에 등록합니다. 기존 PATH 항목은 보존하며 충돌하는 기존 바로가기는 덮어쓰지 않습니다. 버전·범위가 맞는 기존 설치도 메뉴·PATH가 빠져 있으면 설치 재요청 시 해당 부분을 보완합니다. 상태 재조회는 설정을 변경하지 않습니다.
 
-작업 내역의 **대상 PC에서 실행하기**에서 메뉴 이름과 CMD 명령을 확인합니다. 새 CMD에서 `python`, `git`, `code`, `eclipse`, `"Arduino IDE.exe"`를 사용할 수 있도록 경로를 등록합니다. 이미 열린 터미널은 다시 열고 다른 로그인 세션은 필요하면 로그아웃·로그인합니다. 메뉴 파일과 PATH 등록 확인은 실제 GUI 실행·검색 인덱스 반영·학생 계정 사용 검증을 대신하지 않습니다. 기본값 변경은 기존 저장 프로필에 소급 적용되지 않습니다.
+작업 내역에서 설치가 완료된 PC의 실행 안내를 확인합니다. 메뉴 이름과 CMD 명령은 **자세한 결과**를 펼치면 볼 수 있습니다. 새 CMD에서 `python`, `git`, `code`, `eclipse`, `"Arduino IDE.exe"`를 사용할 수 있도록 경로를 등록합니다. 이미 열린 터미널은 다시 열고 다른 로그인 세션은 필요하면 로그아웃·로그인합니다. 메뉴 파일과 PATH 등록 확인은 실제 GUI 실행·검색 인덱스 반영·학생 계정 사용 검증을 대신하지 않습니다. 기본값 변경은 기존 저장 프로필에 소급 적용되지 않습니다.
 
 `integration/fr01`의 **Code → Download ZIP**에는 `development/` 소스와 `InstallONE-테스트/` 실행 파일이 함께 들어 있습니다. 전체 압축을 풀고 `InstallONE-테스트/InstallONE.exe`를 실행하세요. 팀 개발자는 [개발 안내](https://github.com/ssw12099/openSW_InstallONE_1team/blob/integration/fr01/development/README.md)의 Python·프론트 준비 및 EXE 빌드 명령을 사용합니다.
 

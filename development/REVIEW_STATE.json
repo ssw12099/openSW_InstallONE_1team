@@ -5,13 +5,14 @@
     "base_commit": "a71fe29857080cb764071693b1ef133f1298b2af",
     "snapshot": "Pre-commit local validation; pushed commit and merge validation are recorded in the GitHub PR checks.",
     "publication_requested": true,
-    "source_sha256": "012f995c267516dd2f6e5ba00cffe995fd973fc990a5f6639897f90d8e968768",
+    "source_sha256": "4588c643de5a5de127c188243497753271d802b2198eb728145b529b4bbdaf9b",
     "prepare_sha256": "8c3874bbc900c48f454aaf3a254830f43c030564483606ba26ae9f9c817c8aa5",
     "changes": [
       "First connection check after registration; fixed SSH firewall service filter and elapsed preparation guidance.",
       "All five built-in programs get Start menu and PATH registration; Python defaults to all users. Success requires verified launch registration.",
       "Plain status cards; four different demo outcomes; question-specific guidance and FAQ use recheck and compatible subsequent results.",
-      "Updated stale regression fixtures and UI expectations; bounded cleanup for the isolated UI server."
+      "Updated stale regression fixtures and UI expectations; bounded cleanup for the isolated UI server.",
+      "Align AI/manual button names with failed-job screens; wait for enabled UI controls and print isolated browser failures in CI logs."
     ],
     "execution_tests_run": true,
     "offline_tests_passed": 223,
@@ -21,7 +22,7 @@
     "production_build_passed": true,
     "pip_check_passed": true,
     "ui_smoke_passed": true,
-    "ui_evidence_directory": "runtime/ui-run-92nqc4lb",
+    "ui_evidence_directory": "runtime/ui-run-98nk59_c",
     "ui_signed_in_account_count": 0,
     "temporary_servers_stopped": true,
     "checked_behaviors": [
@@ -35,11 +36,11 @@
     "npm_dependency_vulnerabilities": 0,
     "dependency_scan_note": "OSV querybatch for installed Python versions; npm audit. No known findings at validation time.",
     "exe": {
-      "source_sha256": "012f995c267516dd2f6e5ba00cffe995fd973fc990a5f6639897f90d8e968768",
+      "source_sha256": "4588c643de5a5de127c188243497753271d802b2198eb728145b529b4bbdaf9b",
       "prepare_sha256": "8c3874bbc900c48f454aaf3a254830f43c030564483606ba26ae9f9c817c8aa5",
       "file_count": 104,
-      "archive": "InstallONE-Windows-012f995c2675.zip",
-      "archive_sha256": "3697086a16f29b57faaf0e005d3f5caa41eefef0b3c4d406c15b47a0cde94e71",
+      "archive": "InstallONE-Windows-4588c643de5a.zip",
+      "archive_sha256": "afdc91ea403e05538c5e4bf3d28efd0dc321f347dd90983ec2af50364708a586",
       "script_bytes_match_source": true,
       "manager_self_check": true,
       "target_self_check": true,
@@ -98,6 +99,13 @@
       ],
       "configured_key_matches": 0,
       "scope": "Tracked/candidate files; exact configured API key plus private-key/GitHub/AWS/API token patterns; binary payloads checked for exact key and bundle allowlist."
+    },
+    "followup_validation": {
+      "backend_tests_passed": 223,
+      "ui_smoke_passed": true,
+      "lint_passed": true,
+      "exe_self_checks_passed": true,
+      "initial_ci_attempt": "Five of six matrix jobs passed; test PR Python 3.14 UI failed without stderr in CI output. Original assertion unavailable. Added bounded enabled-button wait and stderr diagnostics; final revision must pass fresh CI."
     }
   },
   "historical_snapshot_note": "The remaining fields record earlier revisions. Current counts and limits are in latest_validation. Previous ignored local test artifacts were removed at user request.",

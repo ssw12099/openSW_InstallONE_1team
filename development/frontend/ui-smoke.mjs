@@ -51,7 +51,10 @@ assert.equal(catalog.server.executor, 'mock', 'UI smoke refuses real execution')
 await withPage(endpoint, accessUrl, async ({ send, errors }) => {
 const evaluate=async expression => {const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw new Error(JSON.stringify(r.exceptionDetails));return r.result.value;};
 const wait=async expression => {for(let i=0;i<600;i++){if(await evaluate(`Boolean(${expression})`))return;await new Promise(r=>setTimeout(r,100));}throw new Error('Timed out: '+expression);};
-const click=async text => evaluate(`(()=>{const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()===${JSON.stringify(text)}&&!x.disabled);if(!b)throw new Error('Button missing: '+${JSON.stringify(text)});b.click()})()`);
+const click=async text => {
+  await wait(`[...document.querySelectorAll('button')].some(x=>x.textContent.trim()===${JSON.stringify(text)}&&!x.disabled)`);
+  return evaluate(`(()=>{const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()===${JSON.stringify(text)}&&!x.disabled);if(!b)throw new Error('Button missing: '+${JSON.stringify(text)});b.click()})()`);
+};
 const fill=async (selector,value) => evaluate(`(()=>{const el=document.querySelector(${JSON.stringify(selector)});if(!el)throw new Error('Input missing');const proto=el.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(el,${JSON.stringify(value)});el.dispatchEvent(new Event('input',{bubbles:true}));})()`);
 const shot=async name => {const result=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true});await fs.writeFile(path.join(outputDir,(liveAI ? name.replace('ui-light','ui-haigpt') : name)+'.png'),Buffer.from(result.data,'base64'));};
   await send('Runtime.enable'); await send('Page.enable');
