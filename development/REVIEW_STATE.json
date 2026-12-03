@@ -12,7 +12,7 @@
       "All five built-in programs get Start menu and PATH registration; Python defaults to all users. Success requires verified launch registration.",
       "Plain status cards; four different demo outcomes; question-specific guidance and FAQ use recheck and compatible subsequent results.",
       "Updated stale regression fixtures and UI expectations; bounded cleanup for the isolated UI server.",
-      "Align AI/manual button names with failed-job screens; wait for enabled UI controls and print isolated browser failures in CI logs."
+      "Align AI/manual button names with failed-job screens; wait for every demo PC to finish before asserting outcomes and print isolated browser failures in CI logs."
     ],
     "execution_tests_run": true,
     "offline_tests_passed": 223,
@@ -22,7 +22,7 @@
     "production_build_passed": true,
     "pip_check_passed": true,
     "ui_smoke_passed": true,
-    "ui_evidence_directory": "runtime/ui-run-98nk59_c",
+    "ui_evidence_directory": "runtime/ui-run-gd9a2i71",
     "ui_signed_in_account_count": 0,
     "temporary_servers_stopped": true,
     "checked_behaviors": [
@@ -105,7 +105,13 @@
       "ui_smoke_passed": true,
       "lint_passed": true,
       "exe_self_checks_passed": true,
-      "initial_ci_attempt": "Five of six matrix jobs passed; test PR Python 3.14 UI failed without stderr in CI output. Original assertion unavailable. Added bounded enabled-button wait and stderr diagnostics; final revision must pass fresh CI."
+      "initial_ci_attempt": "Five of six matrix jobs passed; test PR Python 3.14 UI failed without stderr in CI output. Original assertion unavailable. Added bounded enabled-button wait and stderr diagnostics; final revision must pass fresh CI.",
+      "ci_failure_cause": "The UI test treated two successful PCs as completion of all four. CI observed seat 4 still queued when it asserted verification_failed. The app had not finished yet.",
+      "fix": "Wait for 4/4 processed, then assert two successes and the exact four distinct outcomes.",
+      "delayed_fourth_pc_regression_passed": true,
+      "delayed_fourth_pc_seconds": 3,
+      "delayed_ui_evidence_directory": "runtime/ui-run-j5nx3ki5",
+      "application_or_exe_changed_for_this_fix": false
     }
   },
   "historical_snapshot_note": "The remaining fields record earlier revisions. Current counts and limits are in latest_validation. Previous ignored local test artifacts were removed at user request.",
