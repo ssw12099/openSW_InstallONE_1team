@@ -127,6 +127,26 @@ class APITests(unittest.TestCase):
         self.assertEqual(Store(self.path, demo=True).catalog()['labs'], [], 'Restart must not resurrect deleted demo labs')
         self.post('/labs/demo/remove', {}, 404)
 
+    def test_lab_layout_saves_validates_and_is_removed_with_lab(self):
+        self.assertEqual(self.catalog['layouts'], {})
+        layout = {'cols': 6, 'rows': 4, 'cells': {'1': 0, '2': 1, '4': 23}}
+        self.assertEqual(self.post('/labs/demo/layout', layout), layout)
+        self.assertEqual(self.client.get('/api/catalog').json()['layouts'], {'demo': layout})
+        moved = {**layout, 'cells': {'1': 5, '3': 6}}
+        self.post('/labs/demo/layout', moved)
+        self.assertEqual(self.service.store.catalog()['layouts'], {'demo': moved}, 'Saving replaces the whole map')
+        self.post('/labs/demo/layout', {**layout, 'cells': {'9': 0}}, 400)
+        self.post('/labs/demo/layout', {**layout, 'cells': {'1': 24}}, 422)
+        self.post('/labs/demo/layout', {**layout, 'cells': {'1': 0, '2': 0}}, 422)
+        self.post('/labs/demo/layout', {**layout, 'cells': {'01': 0}}, 422)
+        self.post('/labs/demo/layout', {**layout, 'cols': 31}, 422)
+        self.post('/labs/demo/layout', {**layout, 'extra': True}, 422)
+        self.post('/labs/missing/layout', layout, 404)
+        self.assertEqual(self.service.store.catalog()['layouts'], {'demo': moved}, 'Rejected maps leave the saved one intact')
+        self.post('/labs/demo/remove', {})
+        self.assertEqual(self.service.store.catalog()['layouts'], {})
+        self.assertEqual(self.service.store.catalog()['archived_labs'], [{'id': 'demo', 'name': '모의 실습실'}])
+
     def test_lab_removal_is_atomic_and_blocks_locks_and_interpretation(self):
         store = self.service.store
         before = store.catalog()
