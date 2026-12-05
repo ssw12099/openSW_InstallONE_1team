@@ -3,7 +3,7 @@ import ipaddress
 import re
 from typing import Literal
 from uuid import UUID
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 # Development fixtures only; never registered automatically in SSH mode.
 MOCK_PACKAGES = [('Git', 'Git.Git', '2.49.0'), ('Visual Studio Code', 'Microsoft.VisualStudioCode', '1.99.3'),
@@ -46,6 +46,27 @@ class Device(StrictModel):
         if not address.is_private or address.is_loopback or address.is_unspecified or address.is_multicast or address.is_link_local:
             raise ValueError('사설망 대상 VM IPv4 주소만 허용합니다.')
         return str(address)
+
+
+class LabLayout(StrictModel):
+    """Seat map of one lab: a cols x rows grid; cells maps a seat number to a cell index (row * cols + col).
+    Empty cells are aisles. Only positions are stored; device records are not touched."""
+    cols: int = Field(ge=1, le=30)
+    rows: int = Field(ge=1, le=40)
+    cells: dict[str, int] = Field(max_length=1200)
+
+    @model_validator(mode='after')
+    def cells_fit(self):
+        size, used = self.cols * self.rows, set()
+        for seat, cell in self.cells.items():
+            if not re.fullmatch(r'[1-9][0-9]{0,4}', seat) or int(seat) > 10000:
+                raise ValueError('좌석 번호를 확인하세요.')
+            if not 0 <= cell < size:
+                raise ValueError('배치 칸이 강의실 크기를 벗어났습니다.')
+            if cell in used:
+                raise ValueError('한 칸에는 PC를 한 대만 놓을 수 있습니다.')
+            used.add(cell)
+        return self
 
 
 class ProfileEdit(StrictModel):

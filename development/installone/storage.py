@@ -53,6 +53,8 @@ class Store:
                 CREATE INDEX IF NOT EXISTS events_job ON events(job_id);
                 CREATE TABLE IF NOT EXISTS program_requests(id TEXT PRIMARY KEY, name TEXT NOT NULL,
                   note TEXT NOT NULL, state TEXT NOT NULL, created TEXT NOT NULL, profile_id TEXT);
+                -- Seat map per lab, kept apart from labs so archived_labs can still copy labs rows as-is.
+                CREATE TABLE IF NOT EXISTS lab_layouts(lab_id TEXT PRIMARY KEY, data TEXT NOT NULL);
             ''')
             db.execute('INSERT OR IGNORE INTO profiles VALUES(?,?,1)', ('python-lab', dump(profile_data())))
             for profile in default_programs('mock' if demo else 'ssh'):
@@ -135,6 +137,7 @@ class Store:
             return {'labs': [dict(r) for r in db.execute('SELECT * FROM labs ORDER BY name')],
                     'archived_labs': [dict(r) for r in db.execute('SELECT * FROM archived_labs ORDER BY name')],
                     'devices': self.devices(db), 'profile': self.profile(db), 'profiles': self.profiles(db),
+                    'layouts': {r['lab_id']: json.loads(r['data']) for r in db.execute('SELECT * FROM lab_layouts')},
                     'program_requests': [dict(r) for r in db.execute('SELECT * FROM program_requests ORDER BY created DESC LIMIT 100')]}
 
     def register(self, lab, devices, db=None):
@@ -177,7 +180,22 @@ class Store:
             db.execute('INSERT INTO archived_labs SELECT * FROM labs WHERE id=?', (lab_id,))
             db.execute("UPDATE plans SET state='superseded' WHERE json_extract(snapshot,'$.lab_id')=? AND state IN ('ready','confirmed')", (lab_id,))
             db.execute('DELETE FROM devices WHERE lab_id=?', (lab_id,))
+            db.execute('DELETE FROM lab_layouts WHERE lab_id=?', (lab_id,))
             db.execute('DELETE FROM labs WHERE id=?', (lab_id,))
+
+    def save_layout(self, lab_id, layout):
+        """Replace the lab's seat map; every placed seat must be registered in that lab."""
+        with self.connect(write=True) as db:
+            if not db.execute('SELECT 1 FROM labs WHERE id=?', (lab_id,)).fetchone():
+                raise LookupError('실습실 없음')
+            seats = {row['seat'] for row in db.execute('SELECT seat FROM devices WHERE lab_id=?', (lab_id,))}
+            unknown = sorted(int(seat) for seat in layout.cells if int(seat) not in seats)
+            if unknown:
+                raise ValueError(f"등록되지 않은 PC가 배치에 있습니다: {', '.join(map(str, unknown[:10]))}번")
+            data = layout.model_dump()
+            db.execute('INSERT INTO lab_layouts VALUES(?,?) ON CONFLICT(lab_id) DO UPDATE SET data=excluded.data',
+                       (lab_id, dump(data)))
+        return data
 
     def remove_device(self, device_id):
         with self.connect(write=True) as db:

@@ -1,8 +1,11 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Layers, ArrowUpRight, Monitor, Package, Clock3, Plus, RefreshCw } from 'lucide-react';
+import { Layers, ArrowUpRight, Monitor, Network, Package, Clock3, Plus, RefreshCw } from 'lucide-react';
 import { api, restoreConversation } from './api';
 import Conversation from './components/Conversation';
 import Seats from './components/Seats';
+import SeatMap from './components/SeatMap';
+import LayoutEditor from './components/LayoutEditor';
+import { formatSeats } from './layout';
 import History from './components/History';
 import Admin from './components/Admin';
 import Programs from './components/Programs';
@@ -116,6 +119,19 @@ export default function App({ operatorControls }) {
     return () => { current = false; };
   }, [detailId, jobs]);
   const contextJob = jobDetail?.id === discussionId && jobDetail.plan.lab_id === lab ? jobDetail : null;
+  // Seats picked on the seat map go to the front of the request draft, e.g. "1~4번, 7번 PC에 ".
+  function putSeatsInRequest(seats) {
+    const key = `${lab}:${conversation?.conversation_id || contextJob?.id || 'new'}`;
+    const phrase = `${formatSeats(seats)} PC에 `;
+    setDraft(current => {
+      const same = current?.key === key;
+      return { key, text: same && current.text ? `${phrase}${current.text}` : phrase, editing: same && current.editing };
+    });
+    requestAnimationFrame(() => {
+      const box = document.getElementById('request');
+      if (box) { box.scrollIntoView({ behavior: 'smooth', block: 'center' }); box.focus(); }
+    });
+  }
   async function newConversation() {
     if (conversation?.status === 'ready') {
       await api('/plans/discard', { plan_id: conversation.plan_id, version: conversation.plan_version });
@@ -155,12 +171,15 @@ export default function App({ operatorControls }) {
         conversation_id: restored?.conversation_id || null, version: restored?.version || 0 }, '결과·원인 설명');
     }
   }
-  const pages = [['install', '프로그램 설치', Plus], ['monitoring', '모니터링', Monitor], ['history', '작업 내역', Clock3], ['pcs', 'PC 연결', Monitor], ['labs', '실습실 관리', Layers], ['programs', '프로그램 관리', Package]];
+  const pages = [['install', '프로그램 설치', Plus], ['monitoring', '모니터링', Monitor], ['history', '작업 내역', Clock3], ['pcs', 'PC 연결', Network], ['labs', '실습실 관리', Layers], ['programs', '프로그램 관리', Package]];
   const mock = catalog?.server.executor === 'mock';
-  return <div className="app">
-    <header className="topbar"><a className="brand" href="#" onClick={e => { e.preventDefault(); setPage('install'); }}><span className="brand-icon"><Layers size={22}/></span>Install<span>ONE</span></a>
-      <nav aria-label="주 메뉴">{pages.filter(([id]) => id !== 'labs').map(([id, title, Icon]) => <button key={id} className={page === id ? 'active' : ''} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}><Icon size={17}/>{title}</button>)}</nav>
-      <div className="topbar-actions"><span className="environment"><span className="dot"/>{mock ? catalog?.server.ai === 'haigpt' ? '실제 AI · 설치 체험' : '체험 모드' : '로컬 테스트'}</span>{operatorControls}</div></header>
+  // Sidebar groups follow the task order: install, then lab state, then settings. 실습실 관리 stays inside the workspace bar.
+  const navGroups = [['설치', ['install', 'history']], ['실습실', ['monitoring', 'pcs']], ['관리', ['programs']]];
+  return <div className="app app-shell">
+    <aside className="sidebar"><a className="brand" href="#" onClick={e => { e.preventDefault(); setPage('install'); }}><span className="brand-icon"><Layers size={22}/></span>Install<span>ONE</span></a>
+      <nav aria-label="주 메뉴">{navGroups.map(([group, ids]) => <div className="nav-group" key={group}><p className="nav-label">{group}</p>{ids.map(id => pages.find(([pid]) => pid === id)).map(([id, title, Icon]) => <button key={id} className={page === id ? 'active' : ''} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}><Icon size={18}/>{title}</button>)}</div>)}</nav>
+      <div className="sidebar-foot"><span className="environment"><span className="dot"/>{mock ? catalog?.server.ai === 'haigpt' ? '실제 AI · 설치 체험' : '체험 모드' : '로컬 테스트'}</span>{operatorControls}</div></aside>
+    <div className="app-body">
     <main className="main">
       <div className="mode-note">{!catalog ? '관리 화면에 연결하고 있습니다.' : mock ? '성공과 실패가 섞인 4대의 체험 예시입니다. 실제 PC는 변경하지 않습니다.' : '승인된 테스트 PC에 설치합니다. 학생 계정 사용은 별도로 확인해 주세요.'}
         {catalog?.server.ai === 'mock' ? <span> · 요청 해석도 모의 동작입니다.</span> : catalog && <><span> · 요청은 실제 HaiGPT가 해석합니다.</span><button className="text-button ai-check" disabled={busy} onClick={() => run(async () => setAIStatus(await api('/ai/check', {})))}>AI 연결 확인</button></>}
@@ -178,13 +197,15 @@ export default function App({ operatorControls }) {
           {discussionId && labJobs.some(j => j.id === discussionId) && !contextJob ? <div className="panel">작업 결과를 불러오고 있어요…</div> : <Conversation key={`${lab}:${conversation?.conversation_id || contextJob?.id || 'new'}`} lab={lab} profiles={catalog.profiles} conversation={conversation} draft={draft} setDraft={setDraft} sendTurn={sendTurn} turnState={turnState} busy={busy || conversation?.status === 'interpreting'} run={run} job={contextJob} refresh={refresh} onNew={newConversation} onPrograms={() => setPage('programs')} onJob={async id => { setSelected(id); setConversation(await api('/conversations/' + conversation.conversation_id)); setDiscussionJob(id); await refresh(); setPage('history'); }}/>}
           <div className="help-line"><span>새 PC를 연결하시나요?</span><button className="text-button" onClick={() => setPage('pcs')}>처음 한 번만 연결 준비 <ArrowUpRight size={15}/></button></div></div>
           <Seats devices={devices} mock={mock} onManage={() => setPage('pcs')}/></div>}
+        {page === 'install' && catalog.labs.length > 0 && !archived && lab && <SeatMap key={lab} devices={devices} saved={catalog.layouts?.[lab]} mock={mock} onUse={putSeatsInRequest} onEdit={() => setPage('pcs')}/>}
         {page === 'history' && <History key={lab} archived={archived} conversations={conversations.filter(c => c.lab_id === lab)} onResume={record => run(() => resumeConversation(record))} jobs={labJobs} detail={jobDetail} selected={selected} setSelected={setSelected} busy={busy} run={run} refresh={refresh} onDiscuss={(job, text) => run(() => discussJob(job, text))}/>}
         {page === 'monitoring' && !archived && <Monitoring devices={devices} onManage={() => setPage('pcs')}/>}
         {page === 'pcs' && lab && !archived && <Admin key={lab} catalog={catalog} lab={lab} devices={devices} busy={busy} run={run} refresh={refreshCatalog} onManageLabs={() => setPage('labs')}/>}
+        {page === 'pcs' && lab && !archived && <LayoutEditor key={`${lab}:${devices.length}`} lab={lab} devices={devices} saved={catalog.layouts?.[lab]} busy={busy} run={run} refresh={refreshCatalog}/>}
         {page === 'labs' && <Labs onAdd={() => setPage('pcs')} catalog={catalog} busy={busy} run={run} refresh={refreshCatalog} onManage={async id => { await selectLab(id); setPage('pcs'); }} onRemoved={async id => { if (id === lab) await selectLab(''); }}/>}
         {page === 'programs' && <Programs key={lab} catalog={catalog} devices={devices} busy={busy} run={run} refresh={refresh} onPCs={() => setPage('pcs')} onInstall={() => setPage('install')}/>}
         <footer><span>InstallONE · 실습실을 준비하는 더 쉬운 방법</span><details><summary>개발 환경 정보</summary><p>localhost 전용 · 담당자 로그인 8시간 유지<br/>해석 {catalog.server.ai} / 실행 {catalog.server.executor}<br/>소스 {catalog.server.source_sha256.slice(0,12)}</p></details></footer>
       </>}
-    </main>
+    </main></div>
   </div>;
 }
