@@ -18,10 +18,12 @@ test('4-line template fills 36 seats front to back, line by line, with aisles em
   assert.deepEqual([...used].sort(), [0, 2, 3, 5]);
 });
 
-test('lecture template fills rows left to right with a middle aisle', () => {
-  const layout = templateLayout('lecture', range(14));
-  assert.deepEqual([layout.cols, layout.rows], [7, 3]);
-  assert.deepEqual([1, 3, 4, 7, 13].map(s => layout.cells[String(s)]), [0, 2, 4, 7, 14]);
+test('sides template fills 2 left + 2 right columns row by row in a 5x8 grid', () => {
+  const layout = templateLayout('sides', range(14));
+  assert.deepEqual([layout.cols, layout.rows], [5, 8]);
+  assert.deepEqual([1, 2, 3, 4, 5, 14].map(s => layout.cells[String(s)]), [0, 1, 3, 4, 5, 16]);
+  assert.ok(Object.values(layout.cells).every(cell => cell % 5 !== 2), 'Middle column stays an aisle');
+  assert.deepEqual([templateLayout('sides', range(36)).rows, Object.keys(templateLayout('sides', range(36)).cells).length], [9, 36]);
 });
 
 test('layoutFor drops removed PCs and reports newly registered ones as unplaced', () => {

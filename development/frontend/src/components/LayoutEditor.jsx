@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { LayoutGrid, Save, Columns3, Rows3, Inbox } from 'lucide-react';
+import { LayoutGrid, Save, Columns2, Columns3, Inbox } from 'lucide-react';
 import { api } from '../api';
 import { LIMITS, layoutFor, placeSeat, removeSeat, resizeLayout, seatAt, templateLayout, unplaced } from '../layout';
 
@@ -13,6 +13,7 @@ export default function LayoutEditor({ lab, devices, saved, busy, run, refresh }
   const [held, setHeld] = useState(null);
   const [over, setOver] = useState(null);
   const [note, setNote] = useState('');
+  const [sizes, setSizes] = useState({});
   if (!devices.length) return null;
   const present = new Set(seats.map(String));
   const current = { ...layout, cells: Object.fromEntries(Object.entries(layout.cells).filter(([seat]) => present.has(seat))) };
@@ -29,6 +30,18 @@ export default function LayoutEditor({ lab, devices, saved, busy, run, refresh }
     const back = Object.keys(current.cells).length - Object.keys(next.cells).length;
     change(next, back ? `칸 밖으로 나간 PC ${back}대를 '배치 안 된 PC'로 옮겼습니다.` : '');
   }
+  // Typed text is applied on blur/Enter, so the field can be cleared and "15" never passes through 1 (which would empty the grid).
+  function sizeInput(field, max) {
+    const commit = () => {
+      const text = sizes[field];
+      setSizes({});
+      if (text === undefined || text.trim() === '' || clamp(text, max) === current[field]) return;
+      resize(field === 'cols' ? text : current.cols, field === 'rows' ? text : current.rows);
+    };
+    return <input type="number" min={1} max={max} value={sizes[field] ?? current[field]}
+      onChange={e => setSizes({ ...sizes, [field]: e.target.value })} onBlur={commit}
+      onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}/>;
+  }
   const seatFrom = e => Number(e.dataTransfer.getData('text/plain'));
   function tile(seat, where) {
     return <button type="button" key={seat} draggable className={`seat-tile edit${held === seat ? ' held' : ''}`}
@@ -42,10 +55,10 @@ export default function LayoutEditor({ lab, devices, saved, busy, run, refresh }
     <p className="muted">실제 강의실처럼 PC를 칸에 놓으세요. 위쪽이 교탁이고 빈칸은 통로로 보입니다. 끌어다 놓거나, PC를 누른 뒤 칸을 누르면 옮겨집니다. 놓인 PC끼리는 자리가 바뀝니다.</p>
     <div className="layout-toolbar">
       <button className="secondary-button" disabled={busy} onClick={() => change(templateLayout('four', seats), '4줄 틀(벽 · 통로 · 가운데 두 줄 · 통로 · 벽)로 번호순 자동 배치했습니다.')}><Columns3 size={16}/>4줄 자동 배치</button>
-      <button className="secondary-button" disabled={busy} onClick={() => change(templateLayout('lecture', seats), '강의형(가로 줄, 가운데 통로)으로 번호순 자동 배치했습니다.')}><Rows3 size={16}/>강의형 자동 배치</button>
+      <button className="secondary-button" disabled={busy} onClick={() => change(templateLayout('sides', seats), '양옆 2칸씩(가로 5칸 · 가운데 통로 · 세로 8줄)으로 번호순 자동 배치했습니다.')}><Columns2 size={16}/>양옆 2칸 자동 배치</button>
       <button className="text-button" disabled={busy} onClick={() => change({ ...current, cells: {} }, '모든 PC를 배치 안 된 PC로 옮겼습니다.')}>모두 빼기</button>
-      <label>가로 칸<input type="number" min={1} max={LIMITS.cols} value={current.cols} onChange={e => resize(e.target.value, current.rows)}/></label>
-      <label>세로 줄<input type="number" min={1} max={LIMITS.rows} value={current.rows} onChange={e => resize(current.cols, e.target.value)}/></label>
+      <label>가로 칸{sizeInput('cols', LIMITS.cols)}</label>
+      <label>세로 줄{sizeInput('rows', LIMITS.rows)}</label>
     </div>
     <div className="room-front"><span>교탁 (앞)</span></div>
     <div className="room-grid editing" style={{ gridTemplateColumns: `repeat(${current.cols}, minmax(48px, 1fr))` }}>

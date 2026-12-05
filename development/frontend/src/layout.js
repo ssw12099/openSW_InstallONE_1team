@@ -7,8 +7,9 @@ export const LIMITS = { cols: 30, rows: 40 };
 const TEMPLATES = {
   // 왼쪽 벽 줄 · 통로 · 가운데 두 줄(등을 맞댐) · 통로 · 오른쪽 벽 줄. Numbers run front to back, line by line.
   four: { lines: 4, columns: [0, 2, 3, 5], cols: 6, order: 'line' },
-  // 강의형: 교탁을 보는 가로 줄, 가운데 통로. Numbers run left to right, front row first.
-  lecture: { lines: 6, columns: [0, 1, 2, 4, 5, 6], cols: 7, order: 'row' },
+  // 양옆 2칸씩: 가로 5칸 중 왼쪽 2칸 · 가운데 통로 · 오른쪽 2칸, 세로 8줄(PC가 더 많으면 줄을 늘림).
+  // Numbers run left to right, front row first.
+  sides: { lines: 4, columns: [0, 1, 3, 4], cols: 5, minRows: 8, order: 'row' },
 };
 
 export function templateLayout(kind, seats) {
@@ -16,7 +17,7 @@ export function templateLayout(kind, seats) {
   if (!t) throw new Error(`unknown template: ${kind}`);
   const sorted = [...seats].sort((a, b) => a - b);
   const depth = Math.max(1, Math.ceil(sorted.length / t.lines));
-  const rows = Math.min(LIMITS.rows, depth);
+  const rows = Math.min(LIMITS.rows, Math.max(t.minRows || 1, depth));
   const cells = {};
   sorted.forEach((seat, index) => {
     const line = t.order === 'line' ? Math.floor(index / depth) : index % t.lines;
