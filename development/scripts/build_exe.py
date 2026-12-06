@@ -39,13 +39,15 @@ def build_executables():
     base = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--onedir', '--windowed', '--noupx',
             '--distpath', str(work / 'dist'), '--workpath', str(work / 'work'), '--specpath', str(work),
             '--add-data', f'{work / "build.json"}:.']
-    subprocess.run([*base, '--name', 'InstallONE-PC-Setup', '--uac-admin', '--add-data',
+    subprocess.run([*base, '--name', 'InstallONE-PC-Setup', '--uac-admin',
+                    '--icon', str(ROOT / 'assets/pc-setup.ico'), '--add-data', f'{ROOT / "assets/pc-setup.ico"}:assets', '--add-data',
                     f'{ROOT / "scripts/prepare_pc.ps1"}:scripts', str(ROOT / 'pc_setup.py')], check=True, cwd=ROOT)
     target = work / 'dist/InstallONE-PC-Setup'
     shutil.copyfile(work / 'build.json', target / 'build.json')
     template = work / 'pc-setup.zip'
     archive_folder(target, template)
     subprocess.run([*base, '--name', 'InstallONE', '--collect-submodules', 'uvicorn',
+                    '--icon', str(ROOT / 'assets/installone.ico'), '--add-data', f'{ROOT / "assets/installone.ico"}:assets',
                     '--add-data', f'{ROOT / "frontend/dist"}:frontend/dist',
                     '--add-data', f'{ROOT / "scripts/prepare_pc.ps1"}:scripts',
                     '--add-data', f'{ROOT / "scripts/python_task.ps1"}:scripts',
@@ -65,8 +67,8 @@ def build_executables():
         '체험과 실제 운영의 담당자 비밀번호·로그인은 별개이며 각 모드에서 처음 한 번씩 설정합니다. 비밀번호 재설정도 선택한 모드에만 적용됩니다.\n\n'
         '기록·키·설정은 `%LOCALAPPDATA%/InstallONE`에 보관됩니다. 기존 PC 등록을 유지할 때는 SSH 연결키 쌍을 보존하세요. VM까지 처음 상태로 되돌리는 시험은 전체 백업 후 관리 앱의 runtime도 초기화하고 새 연결키·준비 ZIP을 만듭니다. `.env`는 보존합니다. 자세한 순서는 테스트 범위를 참고하세요.\n\n'
         '[연결·백업·업데이트 안내](OPERATIONS.md) · [테스트 범위](VM_TEST.md) · [모니터링 연동](MONITORING.md)\n\n'
-        '[개발·테스트 README](https://github.com/ssw12099/openSW_InstallONE_1team/blob/integration/fr01/development/README.md) · '
-        '[최신 테스트 ZIP](https://github.com/ssw12099/openSW_InstallONE_1team/archive/refs/heads/integration/fr01.zip)\n', encoding='utf-8-sig')
+        '[개발·테스트 README](https://github.com/ssw12099/openSW_InstallONE_1team/blob/main/development/README.md) · '
+        '[최신 테스트 ZIP](https://github.com/ssw12099/openSW_InstallONE_1team/archive/refs/heads/test.zip)\n', encoding='utf-8-sig')
     destination = releases / f'InstallONE-Windows-{metadata["source_sha256"][:12]}.zip'
     archive_folder(application, destination, 'InstallONE/')
     public = releases / 'InstallONE-Windows.zip'

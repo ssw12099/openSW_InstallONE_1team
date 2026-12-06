@@ -43,7 +43,7 @@ NATURAL_CASES = [
                     ('아 아니다, 둘째 자리는 빼줘', 'ready', [1,3,4], 'python-lab'),
                     ('그거 파이썬 말고 깃으로 바꿔 줄래?', 'ready', [1,3,4], 'winget:Git.Git')]),
     ('seats_first', [('첫 번째랑 마지막 번호 PC 두 대만 쓸 건데', 'clarify', [], ''),
-                     ('거기 압축 풀 때 쓰는 7집 좀 깔아주면 돼', 'ready', [1,4], 'winget:7zip.7zip')]),
+                     ('거기 버전 관리할 때 쓰는 깃 좀 깔아주면 돼', 'ready', [1,4], 'winget:Git.Git')]),
     ('multiple_then_choose', [('두 번 자리에는 파이썬이랑 깃이 있어야 돼요', 'clarify', [], ''),
                              ('그럼 깃부터 해 주시죠', 'ready', [2], 'winget:Git.Git')]),
     ('natural_agreement', [('1번에 Python 3.12.10으로 해 줘', 'clarify', [], ''),
@@ -71,12 +71,13 @@ JOB_CASES = [
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--live', action='store_true', help='Authorize billed LLM calls using development/.env')
+    parser.add_argument('--env-file', type=Path, help='Use this local settings file and its existing usage ledger')
     parser.add_argument('--case', choices=[c[0] for c in CASES + NATURAL_CASES + JOB_CASES])
     parser.add_argument('--group', choices=['all','natural'], default='all')
     args = parser.parse_args()
     if not args.live:
         parser.error('--live is required; otherwise no network calls are made')
-    settings = Settings(ai='haigpt', executor='mock')
+    settings = Settings(ai='haigpt', executor='mock', env_path=args.env_file)
     interpreter = Interpreter(settings)
     try:
         connection = interpreter.check_connection()
@@ -88,7 +89,7 @@ def main():
     print(json.dumps({'connection':connection},ensure_ascii=False),flush=True)
     with tempfile.TemporaryDirectory(prefix='installone-llm-') as folder:
         store = Store(Path(folder)/'check.sqlite3',demo=True)
-        service = Service(store,settings,MockExecutor(),interpreter)
+        service = Service(store,settings,MockExecutor({}),interpreter)
         try:
             first_plan = None
             cases = CASES + NATURAL_CASES if args.group == 'all' else NATURAL_CASES

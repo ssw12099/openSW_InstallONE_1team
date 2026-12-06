@@ -131,6 +131,48 @@ class AISecurityTests(unittest.TestCase):
             futures = [pool.submit(reserve) for _ in range(2)]
             self.assertEqual(sorted(f.result() for f in futures), [False, True])
 
+    def test_local_limit_override_preserves_usage_and_default_limit(self):
+        budget = AIBudget(self.root/'usage.db')
+        budget.DAILY_CALLS = 1
+        with budget.reserve(100):
+            pass
+        with self.assertRaises(BudgetExceeded), budget.reserve(100):
+            self.fail('Default limit ignored')
+        with budget.reserve(100, daily_calls='2', daily_token_ceiling='50000'):
+            pass
+        with self.assertRaises(BudgetExceeded), budget.reserve(100, daily_calls='2'):
+            self.fail('Local override reset the usage ledger')
+        self.assertEqual(budget.DAILY_CALLS, 1)
+        with closing(sqlite3.connect(budget.path)) as db:
+            self.assertEqual(db.execute('SELECT calls FROM usage').fetchone()[0], 2)
+
+    def test_invalid_local_limits_fail_before_paid_request(self):
+        for field in ('AI_DAILY_CALLS', 'AI_DAILY_TOKEN_CEILING'):
+            for value in ('0', '-1', '1.5', 'unlimited', '100000001', True):
+                with self.subTest(field=field, value=value):
+                    settings = Settings(ai='haigpt', env_path=self.root/'.env')
+                    settings.secrets = lambda: {**self.settings.secrets(), field:value}
+                    provider = Interpreter(settings, httpx.MockTransport(lambda req:self.fail('Invalid limit transmitted')))
+                    with self.assertRaises(AIError) as error:
+                        provider.interpret([], {})
+                    self.assertEqual(error.exception.code, 'configuration_error')
+                    self.assertFalse(provider.budget.path.exists())
+
+    def test_interpreter_reads_only_its_local_limit_settings(self):
+        self.settings.env_path.write_text('HAIGPT_API_KEY=fixture-provider-secret\nHAIGPT_MODEL=gpt-6-luna\n'
+                                         'AI_DAILY_CALLS=2\nAI_DAILY_TOKEN_CEILING=50000\n', encoding='utf-8')
+        settings = Settings(ai='haigpt', env_path=self.settings.env_path)
+        provider = Interpreter(settings, httpx.MockTransport(lambda req:httpx.Response(200,json={'ok':True})))
+        provider.budget.DAILY_CALLS = 1
+        provider.request('POST','/fixture',{})
+        provider.request('POST','/fixture',{})
+        with self.assertRaises(AIError) as error:
+            provider.request('POST','/fixture',{})
+        self.assertEqual(error.exception.code,'usage_limited')
+        other = AIBudget(self.root/'other.db')
+        self.assertEqual(other.DAILY_CALLS,100)
+        self.assertEqual(other.DAILY_TOKEN_CEILING,2_000_000)
+
     def test_oversized_chat_reports_size_not_daily_quota_without_provider_call(self):
         provider = Interpreter(self.settings, httpx.MockTransport(lambda req:self.fail('Oversized request transmitted')))
         with self.assertRaises(AIError) as error:

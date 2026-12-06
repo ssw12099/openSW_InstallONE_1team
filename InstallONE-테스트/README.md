@@ -15,4 +15,4 @@
 
 [연결·백업·업데이트 안내](OPERATIONS.md) · [테스트 범위](VM_TEST.md) · [모니터링 연동](MONITORING.md)
 
-[개발·테스트 README](https://github.com/ssw12099/openSW_InstallONE_1team/blob/integration/fr01/development/README.md) · [최신 테스트 ZIP](https://github.com/ssw12099/openSW_InstallONE_1team/archive/refs/heads/integration/fr01.zip)
+[개발·테스트 README](https://github.com/ssw12099/openSW_InstallONE_1team/blob/main/development/README.md) · [최신 테스트 ZIP](https://github.com/ssw12099/openSW_InstallONE_1team/archive/refs/heads/test.zip)

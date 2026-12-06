@@ -3,11 +3,19 @@
 오픈소스SW의 이해 기말 대체 프로젝트 — 실습실 개발환경 설치 서비스.
 팀원: 소선웅, 강건우, 지재헌, 신정빈.
 
+**이 `test` 브랜치는 현재 개발 변경에 발표·배포 준비를 더한 기준입니다.**
+
+- [기능 상세·프로토타입 리빌딩·Git 협업·시연 대본](docs/presentation/DEMO_GUIDE.md)
+- [사용 서비스와 기술 스택](docs/presentation/TECH_STACK.md)
+- [최종 검증 결과·실행 파일 식별·발표 전 확인](docs/presentation/RELEASE_CHECK.md)
+
+발표 자료에는 자동 검증에서 캡처한 화면 4개를 포함했습니다. 체험 화면, 실제 AI 테스트, 실제 VM 시험의 근거를 구분합니다. 정식 Release나 코드 서명 배포는 아직 아닙니다.
+
 ## 다운로드하고 시작하기
 
-**[EXE 포함 테스트 ZIP 다운로드](https://github.com/ssw12099/openSW_InstallONE_1team/archive/refs/heads/integration/fr01.zip)**
+**[EXE 포함 테스트 ZIP 다운로드](https://github.com/ssw12099/openSW_InstallONE_1team/archive/refs/heads/test.zip)**
 
-> 현재는 정식 Release가 아닌 팀 개발·노트북 테스트용 준비판입니다. **`integration/fr01` 브랜치 → Code → Download ZIP**에도 소스와 실행 파일이 함께 들어 있습니다. 기본 `main` 브랜치 대신 이 브랜치를 선택하세요.
+> 현재는 정식 Release가 아닌 팀 개발·노트북 테스트용 준비판입니다. **`test` 브랜치 → Code → Download ZIP**에 검증용 소스와 실행 파일이 함께 들어 있습니다. `main`은 현재 개발 기준, `test`는 발표·배포 준비 기준입니다.
 
 1. 위 ZIP을 받아 **전체 압축을 풀고 `InstallONE-테스트` 폴더를 엽니다**. `InstallONE.exe`와 `_internal` 폴더를 함께 두세요.
 2. 관리 PC에서 **InstallONE.exe**를 실행합니다. Python·Node·Git을 별도로 설치할 필요가 없습니다.
@@ -16,6 +24,25 @@
 5. 실제 사용은 [운영 안내](development/OPERATIONS.md)에 따라 AI 설정·OpenSSH 클라이언트를 준비하고, 승인된 별도 대상 PC를 연결합니다. **PC 연결**에서 받은 ZIP의 **InstallONE-PC-Setup.exe**를 대상 PC에서 실행하고, 생성된 `pc-번호.json`을 관리 PC에 등록합니다.
 
 관리 화면은 관리 PC의 `http://127.0.0.1:8765`에서만 엽니다. 기록·설정·키는 `%LOCALAPPDATA%/InstallONE`에 저장합니다. 종료할 때는 실행 창의 **서버 종료**를 사용합니다. 압축을 푼 폴더에도 `README.md`와 운영 안내가 들어 있습니다.
+
+### 실행이 차단될 때 (스마트 앱 컨트롤)
+
+`InstallONE.exe`는 아직 발행자 코드 서명이 되어 있지 않습니다. 그래서 Windows 11의 **스마트 앱 컨트롤**이 켜져 있는 PC에서는 실행이 막힐 수 있습니다.
+
+**증상**
+- EXE를 더블클릭해도 실행되지 않고 "스마트 앱 컨트롤이 안전하지 않을 수 있는 앱을 차단했습니다" 알림이 뜹니다.
+- PowerShell에서 실행하면 `An Application Control policy has blocked this file.` 오류가 나옵니다.
+
+**상태 확인:** 설정 → 개인 정보 및 보안 → Windows 보안 → 앱 및 브라우저 컨트롤 → 스마트 앱 컨트롤 설정.
+
+스마트 앱 컨트롤은 앱의 평판과 서명 등을 판단합니다. 서명되지 않은 모든 앱이 항상 차단되는 것은 아니며, 평가 상태의 동작이나 다른 보안 정책도 구분해야 합니다. [Microsoft 안내](https://support.microsoft.com/en-gb/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions)를 참고하세요.
+
+1. 발표 전 관리 PC와 대상 PC에서 각각 실행을 확인합니다. `InstallONE-PC-Setup.exe`도 아직 서명되지 않았습니다.
+2. 차단되면 학교 담당자의 정책 확인을 받거나 실행이 허용된 별도 테스트 PC를 사용합니다.
+3. 개발자는 [소스에서 시작](development/README.md#소스에서-시작)을 사용할 수 있지만, Python·네이티브 모듈도 정책 영향을 받을 수 있어 실행을 보장하지 않습니다.
+
+보안 기능 끄기를 기본 해결책으로 안내하지 않습니다. 재활성화 조건은 Windows 버전에 따라 다릅니다. PR #19 / 이슈 #17은 **차단 안내 추가**를 완료한 것이며 코드 서명을 적용한 것은 아닙니다. 정식 배포 전 서명·학교 정책 검증이 남아 있습니다.
+
 
 ## 사용법과 테스트 안내
 
@@ -30,25 +57,22 @@
 
 ## 팀원이 소스를 수정하려면
 
-통합 코드는 **[`integration/fr01`](https://github.com/ssw12099/openSW_InstallONE_1team/tree/integration/fr01)** 브랜치에 있습니다. GitHub 소스를 받은 팀원은 [개발 환경 준비](development/README.md#소스에서-시작) → [테스트](development/README.md#로컬-검증) → [브랜치의 EXE 갱신](development/OPERATIONS.md#브랜치의-테스트-exe-갱신) 순서를 따르세요. 개인 설정·접속 키·실제 DB·VM은 저장소와 테스트 ZIP에 포함하지 않습니다.
+통합 코드는 **[`main`](https://github.com/ssw12099/openSW_InstallONE_1team/tree/main)** 브랜치에 있습니다. GitHub 소스를 받은 팀원은 [개발 환경 준비](development/README.md#소스에서-시작) → [테스트](development/README.md#로컬-검증) → [브랜치의 EXE 갱신](development/OPERATIONS.md#브랜치의-테스트-exe-갱신) 순서를 따르세요. 개인 설정·접속 키·실제 DB·VM은 저장소와 테스트 ZIP에 포함하지 않습니다.
 
 팀원은 본인 Windows 계정의 작업 폴더에 새로 clone하거나 ZIP을 풉니다. GitHub 다운로드에는 다른 PC의 Windows 폴더 권한이 따라오지 않습니다. 개발 환경인 `.venv`와 `node_modules`는 각 PC에서 새로 준비합니다.
 
 ## 개발은 각자, 협업 기록은 공통
-- `development/`: 각자 자기 프로토타입 브랜치에서 자유롭게 구성합니다. 내부 폴더·파일·실행 방법은 개발자가 정합니다.
+- `development/`: 통합 앱의 소스·테스트·빌드 도구입니다. 기능 브랜치에서 수정하고 PR로 검토합니다.
 - `InstallONE-테스트/`: Windows 테스트 실행 파일과 필수 런타임입니다. 소스 수정은 `development/`에서 하고 EXE는 빌드 후 갱신합니다.
 - `docs/`: 일정, 개인별 개발 기록, 회의, 결정, 비교 결과를 함께 관리합니다.
 - `.github/`: 이슈·PR 작성 양식입니다.
 - 루트 README는 사용자 다운로드·빠른 시작과 협업 안내를 제공합니다. 상세 기능·개발·테스트 안내는 `development/README.md`에서 관리합니다.
 
 ## 진행 방식
-1. 11/29(일)까지 각자 필수 기능 프로토타입 개발 및 Windows VM 테스트
-2. 동일 기준으로 비교 후 기반 프로토타입 선정
-3. 선정한 코드 중심으로 개발 3명·통합 및 관리 1명 체제로 공동 개발
-4. 12/8 1차 발표, 12/15 최종 발표
 
-이번 주 프로토타입 참여자와 이름별 역할 배정은 팀에서 확인합니다.
-기술 방향은 HaiGPT·Python·SQL 사용. 세부 스택 및 개발 폴더 구조는 여기서 지정하지 않습니다.
+개인별 `prototype/*` 브랜치에서 프로토타입을 만든 뒤 `integration/fr01`에서 공통 흐름을 리빌딩하고, 기능 브랜치와 PR로 좌석 배치·연결·설치·채팅을 통합했습니다. 현재는 `main`에 개발 변경을, `test`에 개발 변경과 발표·배포 준비를 반영합니다. 과거 비교표의 빈 항목은 선정 근거로 간주하지 않습니다.
+
+12/8 1차 발표, 12/15 최종 발표 계획입니다. 구현은 Python/FastAPI·SQLite·React/Vite이며 HaiGPT의 구조화 응답을 서버가 검증한 뒤, 사용자가 확인한 계획만 OpenSSH/PowerShell로 실행합니다.
 
 ## 바로가기
 - [협업·브랜치·병합 규칙](CONTRIBUTING.md)
