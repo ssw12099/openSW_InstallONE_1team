@@ -235,15 +235,27 @@ class OperatorAuth:
         return session
 
     def authenticated(self, session):
-        if not isinstance(session, str) or len(session) != 43 or not self.path.is_file():
+        if not isinstance(session, str) or len(session) != 43:
             return False
+
+        return self.authenticated_key(self.session_key(session))
+
+    def authenticated_key(self, session_key):
+        if (
+            not isinstance(session_key, str)
+            or len(session_key) != 64
+            or any(c not in '0123456789abcdef' for c in session_key)
+            or not self.path.is_file()
+        ):
+            return False
+
         with self.session_store() as db:
             current = time()
             revision = self.credential_revision()
             if revision is None:
                 return False
             db.execute('DELETE FROM sessions WHERE expires<=? OR issued>? OR revision<>?', (current, current, revision))
-            return db.execute('SELECT 1 FROM sessions WHERE token=?', (self.session_key(session),)).fetchone() is not None
+            return db.execute('SELECT 1 FROM sessions WHERE token=?', (session_key,)).fetchone() is not None
 
     def logout(self, session):
         if isinstance(session, str):

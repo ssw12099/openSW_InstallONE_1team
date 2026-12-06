@@ -11,9 +11,9 @@ from .monitor_auth import MonitoringAuth, TOKEN_LIFETIME
 
 class MonitoringManager:
 
-    def __init__(self):
+    def __init__(self, operator_validator=None):
         self.store = MonitoringStore()
-        self.auth = MonitoringAuth()
+        self.auth = MonitoringAuth(operator_validator)
         self.lock = RLock()
 
     def clear(self):
@@ -35,10 +35,10 @@ class MonitoringManager:
                 if not self.auth.active(device):
                     self.store.remove(device["id"])
 
-    def issue(self, device):
+    def issue(self, device, *, operator_key=None):
         with self.lock:
             self.stop(device["id"])
-            return self.auth.issue(device)
+            return self.auth.issue(device, operator_key=operator_key)
 
     def status(self, device):
         with self.lock:
@@ -62,6 +62,7 @@ def create_monitor_router(
     enabled=False,
     *,
     authorize=None,
+    operator_key_for=None,
 ):
     router = APIRouter(prefix="/api/monitoring")
 
@@ -171,7 +172,16 @@ def create_monitor_router(
                 )
 
             try:
-                token = manager.issue(device)
+                operator_key = (
+                    operator_key_for(request)
+                    if operator_key_for is not None
+                    else None
+                )
+
+                token = manager.issue(
+                    device,
+                    operator_key=operator_key,
+                )
 
             except (PermissionError, ValueError):
                 return error(

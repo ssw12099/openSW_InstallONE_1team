@@ -26,7 +26,7 @@ function psQuote(value) {
 
 function agentCommand(session) {
   return [
-    'cd "$env:USERPROFILE\\Desktop\\InstallONE-Monitor-Agent"',
+    '# 신규 에이전트 압축을 해제한 폴더에서 실행하세요.',
     [
       '.\\.venv\\Scripts\\python.exe monitor_agent.py',
       '--device-id ' + psQuote(session.device_id),
@@ -288,8 +288,8 @@ function SessionPanel({ session, onClose }) {
       </div>
 
       <div className="soft-note">
-        대상 PC에서 실행 명령어를 입력하고,
-        화면 공유 동의에 y를 입력한 뒤
+        대상 PC에서 신규 에이전트 폴더를 열고 PowerShell에서 실행 명령어를 입력하세요.
+        해당 폴더의 가상환경과 인증서를 사용하고, 화면 공유 동의에 y를 입력한 뒤
         인증 토큰을 붙여넣으세요.
         토큰을 다른 PC와 공유하지 마세요.
         이 패널을 닫아도 화면 전송은 종료되지 않습니다.
@@ -352,6 +352,18 @@ export default function Monitoring({
       clearTimeout(timer);
     };
   }, [lab]);
+
+  useEffect(() => {
+    if (!session) return;
+
+    const timer = setTimeout(() => {
+      setSession(current =>
+        current === session ? null : current
+      );
+    }, Math.max(0, session.expiresAt - Date.now()));
+
+    return () => clearTimeout(timer);
+  }, [session]);
 
   const enabled = snapshot?.enabled === true;
 
@@ -601,7 +613,7 @@ export default function Monitoring({
 
       {visibleSession && (
         <SessionPanel
-          key={visibleSession.token}
+          key={`${visibleSession.device_id}:${visibleSession.expiresAt}`}
           session={visibleSession}
           onClose={() => setSession(null)}
         />

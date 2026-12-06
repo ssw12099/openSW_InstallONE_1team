@@ -43,7 +43,12 @@ def main():
     ):
         raise SystemExit("Invalid device ID.")
 
-    cert_path = Path(args.cert).resolve()
+    cert_path = Path(args.cert)
+
+    if not cert_path.is_absolute():
+        cert_path = Path(__file__).resolve().parent / cert_path
+
+    cert_path = cert_path.resolve()
 
     if not cert_path.is_file():
         raise SystemExit("Server certificate not found.")
@@ -145,8 +150,38 @@ def main():
     except KeyboardInterrupt:
         print("\nScreen sharing stopped by user.")
 
+    except httpx.ConnectError as exc:
+        cause = exc
+        tls_error = False
+
+        while cause is not None:
+            if (
+                isinstance(cause, ssl.SSLError)
+                or "CERTIFICATE_VERIFY_FAILED" in str(cause)
+            ):
+                tls_error = True
+                break
+
+            cause = cause.__cause__
+
+        if tls_error:
+            print("\nTLS certificate verification failed.")
+            print("Use the certificate from the current agent kit.")
+        else:
+            print("\nManagement server connection failed.")
+            print("Check server status, network and port 8766.")
+
+    except httpx.TimeoutException:
+        print("\nManagement server connection timed out.")
+
+    except httpx.HTTPStatusError as exc:
+        print(
+            f"\nServer returned HTTP "
+            f"{exc.response.status_code}."
+        )
+
     except httpx.HTTPError:
-        print("\nScreen sharing stopped: connection error.")
+        print("\nScreen sharing stopped: network error.")
 
     except Exception as exc:
         print(

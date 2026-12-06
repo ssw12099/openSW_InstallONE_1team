@@ -53,7 +53,9 @@ def build_executables():
                     '--add-data', f'{ROOT / "scripts/python_task.ps1"}:scripts',
                     '--add-data', f'{ROOT / "scripts/winget_task.ps1"}:scripts',
                     '--add-data', f'{ROOT / "scripts/launch_tools.ps1"}:scripts',
-                    '--add-data', f'{template}:.', str(ROOT / 'desktop.py')], check=True, cwd=ROOT)
+                    '--add-data', f'{ROOT / "scripts/monitor_agent.py"}:scripts',
+                   '--add-data', f'{ROOT / "scripts/monitor_capture.py"}:scripts',
+                   '--add-data', f'{template}:.', str(ROOT / 'desktop.py')], check=True, cwd=ROOT)
     application = work / 'dist/InstallONE'
     for name in ('OPERATIONS.md', 'VM_TEST.md', 'MONITORING.md'):
         shutil.copyfile(ROOT / name, application / name)

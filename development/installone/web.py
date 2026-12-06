@@ -97,7 +97,9 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None, *, 
     token = secrets.token_urlsafe(32)
     auth = OperatorAuth(operator_path(db_path, settings.executor))
     setup_deadline = monotonic() + 20 * 60
-    monitor_manager = MonitoringManager()
+    monitor_manager = MonitoringManager(
+        operator_validator=auth.authenticated_key,
+    )
     monitor_runtime = None
     rate_windows = {}
     discovered = {}
@@ -481,6 +483,9 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None, *, 
         enabled=bool(monitor_host) and settings.executor == 'ssh',
         authorize=lambda request: auth.authenticated(
             request.cookies.get(auth.COOKIE)
+        ),
+        operator_key_for=lambda request: auth.session_key(
+            request.cookies.get(auth.COOKIE, '')
         ),
     ))
 

@@ -20,13 +20,27 @@ class MonitorSession:
     revision: int
     token_hash: str
     expires_at: float
+    operator_key: str | None = None
 
 
 class MonitoringAuth:
 
-    def __init__(self):
+    def __init__(self, operator_validator=None):
         self._sessions = {}
         self._lock = RLock()
+        self._operator_validator = operator_validator
+
+    def _operator_valid(self, operator_key):
+        if self._operator_validator is None:
+            return True
+
+        if not operator_key:
+            return False
+
+        try:
+            return bool(self._operator_validator(operator_key))
+        except Exception:
+            return False
 
     @staticmethod
     def _hash(token):
@@ -34,12 +48,12 @@ class MonitoringAuth:
             token.encode("utf-8")
         ).hexdigest()
 
-    @staticmethod
-    def _matches(session, device):
+    def _matches(self, session, device):
         return (
             device.get("approved_test_vm") is True
             and session.device_uuid == device["device_uuid"]
             and session.revision == device["revision"]
+            and self._operator_valid(session.operator_key)
         )
 
     def _expire(self):
@@ -49,7 +63,7 @@ class MonitoringAuth:
             if session.expires_at <= current:
                 self._sessions.pop(device_id, None)
 
-    def issue(self, device):
+    def issue(self, device, *, operator_key=None):
         """Issue a temporary token after explicit approval."""
 
         if device.get("approved_test_vm") is not True:
@@ -57,6 +71,9 @@ class MonitoringAuth:
 
         with self._lock:
             self._expire()
+
+            if not self._operator_valid(operator_key):
+                raise PermissionError("관리자 세션이 유효하지 않습니다.")
 
             device_id = device["id"]
 
@@ -73,6 +90,7 @@ class MonitoringAuth:
                 revision=device["revision"],
                 token_hash=self._hash(token),
                 expires_at=monotonic() + TOKEN_LIFETIME,
+                operator_key=operator_key,
             )
 
             return token
