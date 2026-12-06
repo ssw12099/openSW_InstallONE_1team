@@ -128,6 +128,7 @@ class MaintenanceTests(unittest.TestCase):
         for name in ('server.py', 'desktop.py', 'pc_setup.py', 'requirements.txt',
                      'requirements.lock.txt', '.env.example', 'README.md', 'OPERATIONS.md', 'VM_TEST.md',
                      'installone/__init__.py', 'scripts/prepare_pc.ps1', 'scripts/python_task.ps1',
+                     'assets/installone.ico', 'assets/pc-setup.ico',
                      'scripts/winget_task.ps1', 'scripts/launch_tools.ps1', 'frontend/package-lock.json', 'frontend/dist/index.html'):
             path = self.root / name
             path.parent.mkdir(exist_ok=True, parents=True)
@@ -142,3 +143,5 @@ class MaintenanceTests(unittest.TestCase):
             self.assertFalse(any('/runtime/' in name or name.endswith('/.env') or '/.venv/' in name for name in names))
             self.assertFalse(any(b'NEVER-IN-RELEASE' in archive.read(name) for name in names))
             self.assertTrue(json.loads(archive.read('InstallONE/manifest.json')))
+            self.assertIn('InstallONE/assets/installone.ico', names)
+            self.assertIn('InstallONE/assets/pc-setup.ico', names)

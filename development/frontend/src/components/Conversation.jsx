@@ -1,9 +1,10 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, ArrowUp, Bot, Check, Package, SquarePen, LoaderCircle, CircleAlert } from 'lucide-react';
 import { api, date, label, scopeName } from '../api';
 import Transcript from './Transcript';
-export default function Conversation({ lab, profiles, conversation, draft, setDraft, sendTurn, turnState, busy, run, onJob, onViewJob, onPrograms, job, refresh, onNew, aiMode }) {
+export default function Conversation({ lab, profiles, devices, conversation, draft, setDraft, sendTurn, turnState, busy, run, onJob, onViewJob, onPrograms, job, refresh, onNew, aiMode }) {
   const inputRef = useRef(null);
+  const [checking, setChecking] = useState(null);
   const draftKey = `${lab}:${conversation?.conversation_id || job?.id || 'new'}`;
   const text = draft?.key === draftKey ? draft.text : '';
   useEffect(() => {
@@ -27,9 +28,27 @@ export default function Conversation({ lab, profiles, conversation, draft, setDr
   ];
   async function reset() { await onNew(); clearDraft(); }
   async function recheck(result) {
-    await api(`/jobs/${job.id}/devices/${result.device_id}/reconcile`, {});
-    await refresh();
-    onViewJob(job.id);
+    const connection = result.status === 'connection_failed';
+    const action = `${result.seat}번 ${connection ? '연결' : '설치 상태'} 확인`;
+    setChecking(action);
+    try {
+      if (connection) {
+        const original = job.plan.devices.find(d => d.id === result.device_id);
+        if (!devices.some(d => d.id === result.device_id && d.device_uuid === original?.device_uuid)) throw new Error('이 작업의 PC와 현재 등록된 PC가 다릅니다. PC 연결에서 등록 정보를 확인해 주세요.');
+        await api(`/devices/${result.device_id}/readiness`, {});
+      } else {
+        await api(`/jobs/${job.id}/devices/${result.device_id}/reconcile`, {});
+        const deadline = Date.now() + 60000;
+        while (Date.now() < deadline) {
+          const current = await api(`/jobs/${job.id}`);
+          if (current.results.find(r => r.device_id === result.device_id)?.status !== 'checking') break;
+          await new Promise(resolve => setTimeout(resolve, 1000));
+        }
+      }
+      await refresh();
+      await sendTurn({ text: `${result.seat}번 ${connection ? '연결 다시 확인' : '설치 상태 다시 확인'}을 눌렀어. 이어서 현재 결과와 다음에 할 일을 알려줘.`, lab_id: lab,
+        conversation_id: conversation?.conversation_id || null, version: conversation?.version || 0, job_id: job.id }, action);
+    } finally { setChecking(null); }
   }
   async function send(value, action) {
     if (busy || waiting || !value.trim() || !lab) return;
@@ -54,11 +73,14 @@ export default function Conversation({ lab, profiles, conversation, draft, setDr
     {job?.results.some(r => ['needs_review', 'checking'].includes(r.status)) && <div className="blocked-install" role="status">
       <h3><CircleAlert size={21} aria-hidden="true"/>이전 작업 확인이 먼저 필요해요</h3>
       <p>{job.plan.profile.name} 작업의 {job.results.filter(r => ['needs_review', 'checking'].includes(r.status)).map(r => `${r.seat}번`).join(', ')} PC는 완료 여부를 확인하기 전까지 다른 프로그램도 설치할 수 없어요.</p>
-      {job.results.filter(r => ['needs_review', 'checking'].includes(r.status)).map(result => <button key={result.device_id} className="primary-button" disabled={busy || result.status === 'checking'} onClick={() => run(() => recheck(result))}>{result.status === 'checking' ? `${result.seat}번 상태 확인 중…` : `${result.seat}번 설치 상태 다시 확인`}</button>)}
       <p>설치를 다시 실행하지 않습니다. 결과가 확인되면 새 설치를 진행할 수 있어요.</p>
     </div>}
     {conversation?.status === 'ai_error' ? <button className="secondary-button" disabled={busy} onClick={() => send(conversation.messages.filter(m => m.role === 'user').at(-1).content)}>같은 요청 다시 보내기</button> : conversation?.status === 'unsupported' && <button className="text-button" onClick={onPrograms}>찾는 프로그램이 없나요? 추가 요청하기 <ArrowRight size={15}/></button>}
-    {conversation?.status === 'answer' && job?.results.filter(r => r.status === 'verification_failed').map(result => <button key={result.device_id} className="secondary-button" disabled={busy} title="프로그램을 다시 설치하지 않고 현재 설치 상태만 조회합니다." onClick={() => run(() => recheck(result))}>{result.seat}번 설치 상태 다시 확인</button>)}
+    {job?.results.some(r => ['connection_failed', 'needs_review', 'verification_failed', 'checking'].includes(r.status)) && <div className="chat-checks">
+      <p>여기서 확인하고 대화를 이어가세요. 조회 버튼은 설치를 다시 실행하지 않아요.</p>
+      <div className="button-group">{job.results.filter(r => ['connection_failed', 'needs_review', 'verification_failed', 'checking'].includes(r.status)).map(result => <button key={result.device_id} className="secondary-button" disabled={busy || waiting || result.status === 'checking'} onClick={() => run(() => recheck(result))}>{result.seat}번 {result.status === 'connection_failed' ? '연결 다시 확인' : result.status === 'checking' ? '상태 확인 중…' : '설치 상태 다시 확인'}</button>)}</div>
+      {checking && <p role="status"><LoaderCircle className="spinner" size={15}/> {checking} 중… 결과를 확인하고 이어서 안내할게요.</p>}
+    </div>}
     {plan && !editing && !waiting && <div className="plan-box"><div className="plan-title"><span className="section-icon"><Check size={20}/></span><h3>이 내용으로 준비할까요?</h3><button className="text-button" disabled={busy} onClick={() => { setEditing(true); inputRef.current.focus(); }}>질문·수정하기</button></div>
       <div className="plan-summary"><div><small>설치할 프로그램</small><strong>{plan.profile.name}</strong><span>버전 {plan.profile.version}</span></div><div><small>설치할 PC</small><strong>{plan.devices.length}대</strong><span>{plan.devices.map(d => `${d.seat}번`).join(', ')}</span></div></div>
       <p className="scope-note">사용 범위: {scopeName(plan.profile.scope)}</p>

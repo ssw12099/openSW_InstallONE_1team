@@ -193,7 +193,8 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
   await wait(`document.querySelector('input[type=file][accept=".json"]').disabled`);
   await click('모니터링');
   await wait(`document.querySelectorAll('.monitoring-card').length===4`);
-  assert.match(await evaluate(`document.querySelector('.monitoring-summary').textContent`), /연결 전/);
+  assert.match(await evaluate(`document.querySelector('.monitoring-summary').textContent`), /설치용 PC 연결 상태와 별개/);
+  assert.equal(await evaluate(`Array.from(document.querySelectorAll('.monitoring-card')).every(card => card.textContent.includes('화면 전송 준비 중') && !card.textContent.includes('미연결'))`), true);
   assert.equal(await evaluate(`document.querySelectorAll('.monitoring-screen img, .monitoring-screen video').length`), 0, 'Placeholder must not imply a live feed');
   for (const width of [1440, 390, 320]) {
     await send('Emulation.setDeviceMetricsOverride',{width,height:1050,deviceScaleFactor:1,mobile:width<760});
@@ -276,13 +277,26 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
     assert.match(replies[2], /비교할 이전 작업 기록이 없습니다/);
     for (const section of ['증상:', '확인된 근거:', '가능한 원인:', '확인 순서:', '해결 확인 기준:']) assert.ok(replies[3].includes(section));
     await shot('ui-demo-faq');
+    await fill('#request', '눌렀어'); await click('보내기');
+    await wait("!document.querySelector('.pending-answer') && [...document.querySelectorAll('.conversation .bubble.assistant p')].at(-1)?.textContent.includes('어떤 상태나 오류')");
+    assert.equal(await evaluate("Boolean(document.querySelector('.plan-box'))"), false, 'Acknowledgement must not revive an installation plan');
+    await fill('#request', '확인 후 이어서 보낼 질문');
     await click('4번 설치 상태 다시 확인');
-    await wait("document.querySelector('h1')?.textContent==='작업 내역'");
-    await wait("[...document.querySelectorAll('.result-card .status')].at(-1)?.textContent==='설치 없음 확인'");
-    await click('직접 질문하기'); await wait("document.querySelector('.job-context')");
+    await wait("!document.querySelector('.pending-answer') && !document.querySelector('#request').disabled && [...document.querySelectorAll('.conversation .bubble.assistant p')].at(-1)?.textContent.includes('4번은 이미 재확인했고')");
+    assert.equal(await evaluate("document.querySelector('#request').value"), '확인 후 이어서 보낼 질문', 'Checking must preserve the unsent draft');
+    assert.equal(await evaluate("localStorage.getItem('installone-conversation')"), savedConversationId);
+    assert.equal(await evaluate("Boolean(document.querySelector('.history-detail'))"), false, 'Checking must stay in the chat');
     await click('다음 조치 안내');
-    await wait("[...document.querySelectorAll('.conversation .bubble.assistant p')].at(-1)?.textContent.includes('4번은 이미 재확인했고')");
+    await wait("!document.querySelector('.pending-answer') && [...document.querySelectorAll('.conversation .bubble.assistant p')].at(-1)?.textContent.includes('지금 할 일 한 가지')");
     assert.match(await evaluate("[...document.querySelectorAll('.conversation .bubble.assistant p')].at(-1).textContent"), /3번의 ‘다시 확인’/);
+    await click('3번 연결 다시 확인');
+    await wait("!document.querySelector('.pending-answer') && [...document.querySelectorAll('.conversation .bubble.assistant p')].at(-1)?.textContent.includes('연결 확인도 실패')");
+    const checkedReply = await evaluate("[...document.querySelectorAll('.conversation .bubble.assistant p')].at(-1).textContent");
+    assert.match(checkedReply, /고정 실패 예시/);
+    assert.match(checkedReply, /4번 PC의 새 설치 계획/);
+    assert.doesNotMatch(checkedReply, /3번의 ‘다시 확인’/);
+    assert.equal(await evaluate("localStorage.getItem('installone-conversation')"), savedConversationId);
+    assert.equal(await evaluate("Boolean(document.querySelector('.plan-box'))"), false);
     await shot('ui-demo-rechecked-advice');
   }
   await fill('#request', '다른 일을 마치고 이어서 확인할 질문');
@@ -347,7 +361,7 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
     await wait("document.querySelector('.conversation')?.textContent.includes('다른 조교가 참고할 FAQ 초안') && !document.querySelector('.pending-answer')");
     assert.equal(await evaluate("document.querySelector('.pending-answer')===null && !!document.querySelector('.bubble.new-answer')"),true);
     await wait("document.activeElement===document.querySelector('.bubble.new-answer')");
-    assert.equal(await evaluate("(()=>{const box=document.querySelector('.conversation'),reply=box.lastElementChild;return Math.abs(reply.getBoundingClientRect().top-box.getBoundingClientRect().top)<3;})()"),true,'Long answer must open at its start');
+    assert.equal(await evaluate("(()=>{const box=document.querySelector('.conversation'),reply=box.querySelector('.bubble.new-answer');return Math.abs(reply.getBoundingClientRect().top-box.getBoundingClientRect().top)<3;})()"),true,'Long answer must open at its start');
     await shot('ui-chat-complete');
     const answerPosition = await evaluate("(()=>{const reply=document.querySelector('.bubble.new-answer'),r=reply.getBoundingClientRect();return {top:r.top,height:innerHeight,focused:document.activeElement===reply};})()");
     assert.ok(answerPosition.top >= -1 && answerPosition.top < answerPosition.height && answerPosition.focused, 'Long answer starts in the viewport without an extra button: '+JSON.stringify(answerPosition));
@@ -379,7 +393,7 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
     await fill('#request','이제 학생들이 바로 쓸 수 있어? 새로 설치하라는 뜻은 아니야'); await click('보내기');
     await wait(`document.querySelector('.bubble.assistant') && !document.querySelector('.pending-answer')`);
     const reply=await evaluate(`(async()=> (await (await window.fetch('/api/conversations/'+localStorage.getItem('installone-conversation'))).json()))()`);
-    assert.equal(reply.status,liveAI ? 'answer' : 'clarify'); assert.ok(reply.job_id); assert.equal(reply.plan_id,undefined);
+    assert.equal(reply.status,'answer'); assert.ok(reply.job_id); assert.equal(reply.plan_id,undefined);
     if (liveAI) assert.match(reply.question,/모의|체험/);
     await shot('ui-light-help');
     await evaluate(`document.querySelector('button[aria-label="새 요청"]').click()`);
@@ -397,7 +411,7 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
   assert.equal(await evaluate("[...document.querySelectorAll('.seat-row')].every(row=>{const boxes=[...row.children].map(e=>e.getBoundingClientRect());return boxes.every((box,i)=>i===0||box.left>=boxes[i-1].right-.5);})"),true,'Seat labels must not overlap');
   await shot('ui-light-mobile');
   const regression = {};
-  if (!liveAI) regression.demo_support = { distinct_answers:4, faq_sections:5, completed_recheck_respected:true, no_new_installation:true };
+  if (!liveAI) regression.demo_support = { distinct_answers:4, faq_sections:5, completed_recheck_respected:true, acknowledgement_keeps_chat:true, checks_keep_conversation_and_draft:true, connection_check_changes_advice:true, no_new_installation:true };
   if (!liveAI) regression.chat_feedback = { immediate_question:true, action_spinner:true, navigation_retains_pending:true, duplicate_click_blocked:true, completion_notice:true, long_answer_start:true, failed_request_preserves_draft:true, mobile_width:390 };
   const ax = await send('Accessibility.getFullAXTree');
   regression.unnamed_controls = ax.nodes.filter(n=>!n.ignored&&['button','textbox','combobox'].includes(n.role?.value)&&!n.name?.value).map(n=>n.role.value);

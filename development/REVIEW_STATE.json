@@ -1087,6 +1087,66 @@
   },
   "latest_validation": {
     "handoff_date_kst": "2026-12-06",
+    "branch": "fix/presentation-validation",
+    "source_sha256": "3c34b035439de4aca0328681cf941942c0590cf0c20e2856fc78c133804eac21",
+    "changes": [
+      "Continue chat using fresh connection and installation recheck evidence; no plan on acknowledgement",
+      "Local AI budget overrides retain defaults, existing ledger and concurrency limits",
+      "Separate monitoring placeholder from SSH readiness (#16)",
+      "Include teammate PR18 CRLF rule and PR19 Windows execution guidance",
+      "Transparent seven-size icons in manager and setup executables"
+    ],
+    "offline_tests_passed": 240,
+    "frontend_tests_passed": 32,
+    "lint_passed": true,
+    "build_passed": true,
+    "pip_check_passed": true,
+    "npm_audit_vulnerabilities": 0,
+    "ui_mock_passed": true,
+    "ui_real_ai_mock_executor_passed": true,
+    "live_ai": {
+      "model": "gpt-6-luna",
+      "scenarios": 34,
+      "turns": 44,
+      "passed": true,
+      "continuity_turns": 6,
+      "continuity_passed": true,
+      "executor": "mock",
+      "automated_retries": false
+    },
+    "exe": {
+      "files": 105,
+      "canonical_matches_archive": true,
+      "source_sha256": "3c34b035439de4aca0328681cf941942c0590cf0c20e2856fc78c133804eac21",
+      "archive_sha256": "5eac7e10bb41a61ed8c02d3308edf6015c1ec330dd3b955005bdf39156db4107",
+      "prepare_hash_matches": true,
+      "icons_seven_sizes": true,
+      "private_settings_excluded": true,
+      "frontend_matches": true,
+      "manager_selfcheck": true,
+      "setup_selfcheck": true
+    },
+    "local_override": {
+      "calls": 300,
+      "reserved_token_ceiling": 10000000,
+      "distributed_in_env": false,
+      "usage_preserved": true
+    },
+    "evidence_directory": "runtime/final-validation-20261206",
+    "ui_evidence": [
+      "runtime/ui-run-poscp3no",
+      "runtime/ui-live-run-loxhahr7"
+    ],
+    "user_runtime_preserved": true,
+    "not_checked": [
+      "Final revision fresh installation on real VMs or school PCs; previous VM evidence stays historical",
+      "Student account GUI operation",
+      "Signed public release; both EXEs remain unsigned",
+      "Long downloads on slow PCs (#15), benign reboot-pending entries (#13), live screen streaming"
+    ]
+  },
+  "previous_chat_ui_validation": {
+    "handoff_date_kst": "2026-12-06",
     "branch": "feat/chat-room-ui",
     "base_commit": "57fccf0420e8a89b5f1773119fdbc1566492156b",
     "source_sha256": "4d8ad967399b33266609bec693998d0356acf37e7fa2b7361e00443c307fcb9a",
@@ -1114,5 +1174,79 @@
       "No new live AI call or real PC installation in this frontend-only change."
     ],
     "user_data_preserved": true
+  },
+  "previous_chat_continuity_validation": {
+    "handoff_date_kst": "2026-12-06",
+    "branch": "feat/chat-room-ui",
+    "base_commit": "8a52c03",
+    "source_sha256": "6397e9d10c9681a390a02c9efdbe55a0216675b13107bd8fabe2a61b561f373f",
+    "changes": [
+      "Continue short troubleshooting replies without reviving old installation requests.",
+      "Keep connection and installation rechecks in the same conversation.",
+      "Use only fresh same-device same-configuration readiness evidence and preserve privacy.",
+      "Prefer newly recorded evidence over previous assistant answers."
+    ],
+    "offline_tests_passed": 236,
+    "frontend_unit_tests_passed": 32,
+    "final_ai_contract_tests_passed": 14,
+    "lint_passed": true,
+    "production_build_passed": true,
+    "ui_smoke_passed": true,
+    "live_ai": {
+      "completed_real_ai_scenario": {
+        "turns": 5,
+        "all_passed": true,
+        "executor": "mock",
+        "new_jobs_executed_by_followups": 0,
+        "connection_check_fact_reflected": true,
+        "explicit_retry_planned_seats": [
+          3
+        ]
+      },
+      "extended_scenario": {
+        "planned_turns": 6,
+        "completed_turns": 2,
+        "stopped_at_turn": 3,
+        "error": "usage_limited",
+        "accounting_preserved": true
+      },
+      "offline_install_recheck_flow_passed": true
+    },
+    "exe": {
+      "files": 104,
+      "source_sha256": "6397e9d10c9681a390a02c9efdbe55a0216675b13107bd8fabe2a61b561f373f",
+      "archive_sha256": "9bb51b2f8cc1da139fe59c8a69dbb2781c1ea5f649758b7b56246646ecf143b3",
+      "canonical_matches_archive": true,
+      "scripts_match_source": true,
+      "private_data_excluded": true,
+      "manager_self_check": true,
+      "target_self_check": true,
+      "canonical_self_check": true,
+      "http_login": true
+    },
+    "reset": {
+      "controller_backup_verified_files": 21,
+      "default_programs_per_mode": 5,
+      "removed_additional_programs": [
+        "VLC media player",
+        "Anaconda3"
+      ],
+      "demo_jobs": 0,
+      "real_jobs": 0,
+      "conversations": 0,
+      "real_registered_devices": 0,
+      "auth_keys_launcher_reset": true,
+      "env_and_ai_usage_preserved": true,
+      "vm_count": 4,
+      "vms_fresh_and_off": true,
+      "backup_checkpoints_created": true
+    },
+    "cleanup_complete": true,
+    "evidence_directory": "runtime/chat-continuity-20261206",
+    "not_checked": [
+      "Extended real-AI installation-recheck scenario stopped at the daily local usage ceiling; mock UI and backend recheck regressions passed.",
+      "No real PC installation rerun after the fresh VM reset.",
+      "These follow-up changes are local; no additional commit/push/PR merge requested after the earlier main/test merges."
+    ]
   }
 }

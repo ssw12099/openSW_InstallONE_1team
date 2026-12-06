@@ -196,6 +196,10 @@
 .chat-room .plan-title { flex-wrap: wrap; }
 .chat-room .plan-title h3 { font-size: 16px; }
 .chat-room .blocked-install { flex-shrink: 0; margin: 0; }
+.chat-checks { flex-shrink: 0; padding: 14px; border: 1px solid #dbe3f4; border-radius: 12px; background: #fff; }
+.chat-checks p { font-size: 12px; color: #53647e; margin-bottom: 8px; }
+.chat-checks .button-group { flex-wrap: wrap; }
+.chat-checks [role=status] { display: flex; align-items: center; gap: 5px; margin: 10px 0 0; }
 .chat-compose-area { padding: 16px 24px 14px; border-top: 1px solid #e6ebf5; background: #fff; }
 .chat-compose-area .suggestions { margin-bottom: 12px; gap: 6px; }
 .chat-composer { display: flex; align-items: flex-end; gap: 10px; padding: 7px; border: 1px solid #c9d4e9; border-radius: 16px; background: #fff; transition: border-color .15s; }

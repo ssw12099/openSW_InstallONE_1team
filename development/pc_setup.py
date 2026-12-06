@@ -196,6 +196,7 @@ if __name__ == '__main__':
     root = tk.Tk()
     root.withdraw()
     try:
+        root.iconbitmap(default=str(ASSETS / 'assets/pc-setup.ico'))
         if len(sys.argv) == 3 and sys.argv[1] == '--self-check':
             assert (ASSETS / 'scripts/prepare_pc.ps1').is_file()
             Path(sys.argv[2]).write_text(json.dumps({'ok': True, 'frozen': bool(getattr(sys, 'frozen', False))}), encoding='utf-8')

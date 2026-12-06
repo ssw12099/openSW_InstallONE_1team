@@ -22,7 +22,16 @@ class AIBudget:
         self.path = path
 
     @contextmanager
-    def reserve(self, input_bytes):
+    def reserve(self, input_bytes, *, daily_calls=None, daily_token_ceiling=None):
+        limits = []
+        for value, default, maximum in ((daily_calls, self.DAILY_CALLS, 10_000),
+                                        (daily_token_ceiling, self.DAILY_TOKEN_CEILING, 100_000_000)):
+            if value is None or value == '':
+                value = default
+            if (not str(value).isascii() or not str(value).isdecimal()
+                    or not 1 <= int(value) <= maximum):
+                raise BudgetExceeded('configuration_error')
+            limits.append(int(value))
         # UTF-8 byte count conservatively bounds text tokens; include schema and fixed overhead.
         ceiling = input_bytes + 4096 + 4096
         if input_bytes > self.MAX_REQUEST_BYTES:
@@ -36,7 +45,7 @@ class AIBudget:
                 db.execute('CREATE TABLE IF NOT EXISTS usage(day TEXT PRIMARY KEY, calls INTEGER NOT NULL, ceiling INTEGER NOT NULL)')
                 db.execute('BEGIN IMMEDIATE')
                 row = db.execute('SELECT calls,ceiling FROM usage WHERE day=?', (day,)).fetchone() or (0, 0)
-                if row[0] >= self.DAILY_CALLS or row[1] + ceiling > self.DAILY_TOKEN_CEILING:
+                if row[0] >= limits[0] or row[1] + ceiling > limits[1]:
                     raise BudgetExceeded()
                 db.execute('INSERT INTO usage VALUES(?,?,?) ON CONFLICT(day) DO UPDATE SET calls=excluded.calls, ceiling=excluded.ceiling',
                            (day, row[0] + 1, row[1] + ceiling))
