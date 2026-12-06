@@ -1,4 +1,4 @@
-﻿# Fixed WinGet adapter. The caller supplies data, never executable PowerShell.
+# Fixed WinGet adapter. The caller supplies data, never executable PowerShell.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $WarningPreference = 'SilentlyContinue'
@@ -7,14 +7,89 @@ $held = $false
 $mutex = $null
 $markerOwned = $false
 $installationReturned = $false
-function Get-AgreementOptions($command) {
-    # Older WinGet modules accept agreements in non-interactive sessions without these switches.
-    $parameters = (Get-Command $command -ErrorAction Stop).Parameters
-    $options = @{}
-    foreach ($name in @('AcceptSourceAgreements', 'AcceptPackageAgreements')) {
-        if ($parameters.ContainsKey($name)) { $options[$name] = $true }
+$recoverMarker = $false
+# SSH runs in session 0, where WinGet's out-of-process COM server can fail to activate.
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+function Invoke-WinGetCli([string[]]$Arguments) {
+    & winget.exe @Arguments --disable-interactivity --accept-source-agreements 2>&1 | Out-Null
+    return $LASTEXITCODE
+}
+function Get-MarkerBlock {
+    try {
+        $saved = Get-Content -LiteralPath $marker -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($saved.package -cne $config.package_id -or $saved.powershell_pid -isnot [int] -or $saved.powershell_pid -le 0) { return 'marker_unverified' }
+        $started = [DateTime]::Parse($saved.started).ToUniversalTime()
+        if ($started -gt [DateTime]::UtcNow) { return 'marker_unverified' }
+        $rebooted = (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime.ToUniversalTime() -gt $started
+        $processes = @(Get-CimInstance Win32_Process -ErrorAction Stop)
+        $installerFolder = (Join-Path $env:TEMP 'WinGet') + '\'
+        if (@($processes | Where-Object {
+            (-not $rebooted -and ($_.ProcessId -eq $saved.powershell_pid -or $_.ParentProcessId -eq $saved.powershell_pid)) -or
+            $_.Name -match '^(winget|msiexec|VSCodeSetup.*|CodeSetup.*|Git-.*|arduino-ide_.*|Arduino.*Setup.*|eclipse-inst.*)\.(exe|tmp)$' -or
+            ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($installerFolder, [StringComparison]::OrdinalIgnoreCase))
+        }).Count) { return 'installer_running' }
+        if (-not $rebooted) {
+            if ($saved.reboot_required -eq $true) { return 'reboot_required' }
+            # A legacy/lost response has no terminal receipt; a reboot proves its old processes ended.
+            if ($saved.completed -isnot [bool] -or $saved.completed -ne $true -or $saved.reboot_required -isnot [bool] -or $saved.reboot_required -ne $false) { return 'marker_unverified' }
+        }
+        if ($config.action -ne 'probe') { return 'recheck_required' }
+        return ''
+    } catch { return 'marker_unverified' }
+}
+function Get-InstalledPackages {
+    $file = Join-Path $env:TEMP ('installone-inventory-' + [guid]::NewGuid().ToString('N') + '.json')
+    try {
+        $code = Invoke-WinGetCli @('export','--output',$file,'--include-versions','--source','winget')
+        if ($code -ne 0) { throw 'WinGet inventory unavailable' }
+        $inventory = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($inventory.Sources -isnot [array]) { throw 'WinGet inventory sources invalid' }
+        foreach ($source in $inventory.Sources) {
+            if ($source.SourceDetails.Identifier -cne 'Microsoft.Winget.Source_8wekyb3d8bbwe') { throw 'Unexpected inventory source' }
+            if ($source.Packages -isnot [array]) { throw 'WinGet inventory packages invalid' }
+            foreach ($package in $source.Packages) {
+                if ($package.PackageIdentifier -ceq $config.package_id) {
+                    if (-not $package.Version) { throw 'Installed version missing' }
+                    [pscustomobject]@{InstalledVersion=$package.Version}
+                }
+            }
+        }
+    } finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
+}
+function Get-WinGetRows([string[]]$Lines) {
+    # Column headings are localized; the table divider and pinned identifiers are not.
+    $table = $false
+    foreach ($line in $Lines) {
+        if ($line.Trim() -match '^-{3,}$') { $table = $true; continue }
+        if ($table -and $line.Trim()) { $line.Trim() }
     }
-    return $options
+    if (-not $table) { throw 'WinGet table missing' }
+}
+function Find-ProgramPackages {
+    $packages = [ordered]@{}
+    # shortcut: WinGet has no JSON search output; reject changed/truncated rows until a structured API works over SSH.
+    $filter = if ($config.package_id) { @('--id',$config.package_id,'--exact') } else { @('--query',$config.query) }
+    $lines = @(& winget.exe search @filter --source winget --count 20 --disable-interactivity --accept-source-agreements 2>&1)
+    if ($LASTEXITCODE -eq -1978335212) { return } # No applications found.
+    if ($LASTEXITCODE -ne 0) { throw 'WinGet search failed' }
+    foreach ($row in (Get-WinGetRows $lines)) {
+        if ($row -notmatch '^(?<name>.+?)\s+(?<id>[A-Za-z0-9][A-Za-z0-9._+-]{1,100})\s+(?<version>[A-Za-z0-9][A-Za-z0-9._+-]{0,63})(?:\s+[^\s:]+:.*)?$') { throw 'WinGet search row invalid' }
+        $id = $Matches.id; $name = $Matches.name.Trim()
+        if ($packages.Contains($id)) { continue }
+        $versions = @($Matches.version)
+        # Fetch history only for the selected result; broad searches must not download 20 histories.
+        if ($config.package_id) {
+            if ($id -cne $config.package_id) { throw 'Exact search identity mismatch' }
+            $versionsOutput = @(& winget.exe show --id $id --exact --versions --source winget --disable-interactivity --accept-source-agreements 2>&1)
+            if ($LASTEXITCODE -ne 0) { throw 'WinGet versions failed' }
+            $versions = @(Get-WinGetRows $versionsOutput | Where-Object { $_ -cmatch '^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$' -and $_ -notin @('Unknown','Latest') } | Select-Object -First 20)
+        }
+        $versions = @($versions | Where-Object { $_ -notin @('Unknown','Latest') })
+        if (-not $versions.Count) { throw 'No pinned versions available' }
+        $packages[$id] = @{name=$name; package_id=$id; versions=$versions}
+        if ($packages.Count -eq 20) { return $packages.Values }
+    }
+    return $packages.Values
 }
 function Set-ProgramAccess {
     $programs = @{
@@ -64,9 +139,17 @@ function Test-InstalledScope($package) {
     $script:installedEntry = $null
     # Requested installer scope is not evidence of the existing installation's scope.
     try {
-        $metadata = $package.GetPackageVersionInfo($config.version)
-        if ($metadata.Id -cne $config.package_id) { return $false }
-        $codes = @($metadata.ProductCodes)
+        if (-not $config.msi_release -and $config.package_id -notin @('Git.Git','Microsoft.VisualStudioCode','EclipseFoundation.Eclipse.Java','ArduinoSA.IDE.stable')) {
+            # Exact inventory/version was checked above; ask WinGet for the installed scope, not installer scope.
+            $scope = if ($config.scope -eq 'machine') { 'machine' } else { 'user' }
+            return (Invoke-WinGetCli @('list','--id',$config.package_id,'--exact','--scope',$scope,'--source','winget')) -eq 0
+        }
+        $codes = @()
+        if ($config.msi_release) { $codes = @($config.msi_release.product_code) }
+        # Official Arduino 2.3.11 manifest: NSIS and MSI uninstall identities, not display names.
+        elseif ($config.package_id -ceq 'ArduinoSA.IDE.stable' -and $config.version -ceq '2.3.11') {
+            $codes = @('459fc68c-eb53-59f8-8957-9913bc627af3','{D1F2C8BA-8149-43F6-8500-4CDAD83C2E51}')
+        }
         if ($codes.Count -gt 64) { return $false }
         $hive = if ($config.scope -eq 'machine') { 'HKEY_LOCAL_MACHINE' } else { 'HKEY_CURRENT_USER' }
         foreach ($code in $codes) {
@@ -111,13 +194,10 @@ try {
     $actualUuid = (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant()
     if ($actualUuid -ne $config.device_uuid) { Send-Result 'identity_mismatch'; exit 0 }
     if (-not [Environment]::Is64BitOperatingSystem) { Send-Result 'unsupported_os'; exit 0 }
-    if (-not (Get-Module -ListAvailable Microsoft.WinGet.Client)) { Send-Result 'package_manager_missing'; exit 0 }
-    Import-Module Microsoft.WinGet.Client
+    if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) { Send-Result 'package_manager_missing'; exit 0 }
     if ($config.action -eq 'search') {
-        $agreements = Get-AgreementOptions 'Find-WinGetPackage'
-        $packages = @(Find-WinGetPackage -Query $config.query -Source winget -Count 20 @agreements | ForEach-Object {
-            @{name=$_.Name; package_id=$_.Id; versions=@($_.AvailableVersions | Select-Object -First 20)}
-        })
+        [Console]::Error.WriteLine('INSTALLONE_WINGET_CHECK')
+        $packages = @(Find-ProgramPackages)
         @{status='found'; device_uuid=$actualUuid; packages=$packages} | ConvertTo-Json -Depth 5 -Compress
         exit 0
     }
@@ -127,15 +207,21 @@ try {
     $marker = Join-Path $root 'winget.active.json'
     $mutex = New-Object Threading.Mutex($false, 'Global\InstallONE.WinGet')
     try { $held = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held = $true }
-    if (-not $held -or (Test-Path -LiteralPath $marker)) { Send-Result 'busy'; exit 0 }
+    if (-not $held) { Send-Result 'busy' '' $null 'installer_running'; exit 0 }
+    if (Test-Path -LiteralPath $marker) {
+        $block = Get-MarkerBlock
+        if ($block) { Send-Result 'busy' '' $null $block; exit 0 }
+        $recoverMarker = $true
+    }
+    [Console]::Error.WriteLine('INSTALLONE_WINGET_CHECK')
     if ($config.action -eq 'readiness') {
-        Get-WinGetVersion | Out-Null
-        $agreements = Get-AgreementOptions 'Find-WinGetPackage'
-        Find-WinGetPackage -Id $config.package_id -MatchOption Equals -Source winget @agreements | Out-Null
+        $code = Invoke-WinGetCli @('show','--id',$config.package_id,'--exact','--version',$config.version,'--source','winget')
+        if ($code -ne 0) { Send-Result 'unknown' '' $null 'package_manager_error'; exit 0 }
         Send-Result 'ready'; exit 0
     }
-    $getAgreements = Get-AgreementOptions 'Get-WinGetPackage'
-    $installed = @(Get-WinGetPackage -Id $config.package_id -MatchOption Equals -Source winget @getAgreements)
+    $installed = @(Get-InstalledPackages)
+    # Only a successful inventory query after process/receipt checks clears an ended operation.
+    if ($recoverMarker) { Remove-Item -LiteralPath $marker -Force }
     if ($installed.Count -gt 0) {
         if ($installed.Count -ne 1) { Send-Result 'invalid' '' $null 'inventory_ambiguous'; exit 0 }
         if (-not (Test-InstalledVersion $installed[0])) { Send-Result 'invalid' $installed[0].InstalledVersion $null 'version_mismatch'; exit 0 }
@@ -144,27 +230,36 @@ try {
     }
     if ($config.action -eq 'probe') { Send-Result 'missing'; exit 0 }
     if ($config.action -ne 'install') { throw 'Invalid action' }
-    $scope = if ($config.scope -eq 'machine') { 'System' } else { 'User' }
     [IO.Directory]::CreateDirectory($root) | Out-Null
-    @{started=[DateTime]::UtcNow.ToString('o'); powershell_pid=$PID; package=$config.package_id} | ConvertTo-Json | Set-Content -LiteralPath $marker -Encoding UTF8
+    $operation = @{started=[DateTime]::UtcNow.ToString('o'); powershell_pid=$PID; package=$config.package_id; completed=$false; reboot_required=$false}
+    $operation | ConvertTo-Json | Set-Content -LiteralPath $marker -Encoding UTF8
     $markerOwned = $true
     # No Force, overrides, hash bypass, update or reboot flags are accepted.
-    $installAgreements = Get-AgreementOptions 'Install-WinGetPackage'
-    $result = Install-WinGetPackage -Id $config.package_id -MatchOption Equals -Source winget -Version $config.version -Scope $scope -Mode Silent @installAgreements
+    $cliScope = if ($config.scope -eq 'machine') { 'machine' } else { 'user' }
+    $code = Invoke-WinGetCli @('install','--id',$config.package_id,'--exact','--version',$config.version,'--source','winget','--scope',$cliScope,'--silent','--accept-package-agreements','--no-upgrade')
+    $result = [pscustomobject]@{Status=$(if ($code -eq 0) {'Ok'} else {'Error'});RebootRequired=($code -in @(-1978334967,-1978334966,-1978334965))}
+    $operation.completed = $true
+    $operation.reboot_required = [bool]$result.RebootRequired
+    $operation.exit_code = $code
+    $operation | ConvertTo-Json | Set-Content -LiteralPath $marker -Encoding UTF8
+    if ($code -ne 0 -and -not $result.RebootRequired) {
+        # A failed CLI process does not prove that its installer has exited.
+        Send-Result 'unknown' '' $null 'package_manager_error'; exit 0
+    }
     $installationReturned = $true
     if ($result.RebootRequired) {
         $installationReturned = $false
         Send-Result 'reboot_required'; exit 0
     }
     if ($result.Status.ToString() -ne 'Ok') { Send-Result 'install_failed'; exit 0 }
-    $installed = @(Get-WinGetPackage -Id $config.package_id -MatchOption Equals -Source winget @getAgreements)
+    $installed = @(Get-InstalledPackages)
     if ($installed.Count -eq 0) { Send-Result 'verification_failed' '' $null 'inventory_missing'; exit 0 }
     if ($installed.Count -ne 1) { Send-Result 'verification_failed' '' $null 'inventory_ambiguous'; exit 0 }
     if (-not (Test-InstalledVersion $installed[0])) { Send-Result 'verification_failed' $installed[0].InstalledVersion $null 'version_mismatch'; exit 0 }
     Send-Result 'installed' $installed[0].InstalledVersion (Test-InstalledScope $installed[0])
 } catch {
     # An exception may hide an installer still running; retain its marker and lock.
-    Send-Result 'unknown'
+    Send-Result 'unknown' '' $null 'package_manager_error'
 } finally {
     if ($markerOwned -and $installationReturned) { Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue }
     if ($held) { $mutex.ReleaseMutex() }

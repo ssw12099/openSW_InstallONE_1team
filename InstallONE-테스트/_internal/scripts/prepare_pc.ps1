@@ -396,12 +396,21 @@ try {
         }
         Write-SetupProgress 'WinGet 모듈을 불러오고 실행 상태를 확인합니다.'
         Import-Module Microsoft.WinGet.Client
-        try { Get-WinGetVersion | Out-Null } catch {
+        try {
+            Get-WinGetVersion | Out-Null
+            & winget.exe --version | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'WinGet CLI unavailable' }
+        } catch {
             Write-SetupProgress 'WinGet 실행 환경을 복구합니다. 추가 다운로드가 필요할 수 있습니다.'
             Repair-WinGetPackageManager -AllUsers | Out-Null
         }
         Get-WinGetVersion | Out-Null
-        Write-SetupProgress 'WinGet 준비를 마쳤습니다.'
+        & winget.exe --version | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'WinGet 실행 파일을 확인하지 못했습니다. App Installer 설치 상태를 확인하세요.' }
+        Write-SetupProgress 'WinGet 공식 프로그램 목록을 조회합니다. 버전 확인만으로 준비 완료로 처리하지 않습니다.'
+        & winget.exe show --id Git.Git --exact --source winget --accept-source-agreements --disable-interactivity | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'WinGet 공식 프로그램 목록을 조회하지 못했습니다. 인터넷·학교 정책·WinGet 소스를 확인한 뒤 다시 준비하세요. SSH 설정은 변경하지 않았습니다.' }
+        Write-SetupProgress 'WinGet 실행·공식 목록 조회를 확인했습니다. 원격 설치 점검은 관리 PC에서 진행하세요.'
         $rollbackNeeded = $true
         if ($serviceConfig -and $serviceConfig.State -ne 'Stopped') { Stop-Service sshd }
     }
