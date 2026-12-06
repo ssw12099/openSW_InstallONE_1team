@@ -1,2 +1,4 @@
 # Preserve built artifacts exactly; review their sources under development/.
 InstallONE-테스트/** binary
+# prepare_pc.ps1 is hashed into the PC setup EXE (build.json prepare_sha256); keep CRLF on every OS.
+development/**/*.ps1 text eol=crlf
