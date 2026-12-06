@@ -29,7 +29,7 @@
 | 개인 설정 제외 | 통과 | Git 대상 221개 파일에서 현재 API 키와 금지 경로 없음, 배포에 `.env`·운영 DB·개인키 없음 |
 | 정리 | 약 540MB | 오래된 중복 EXE/ZIP·빌드·브라우저 폴더 21개 제거. 사용자 기록·키·백업·사용량 장부 보존 |
 
-최종 개발 커밋: [`8e32ad3`](https://github.com/ssw12099/openSW_InstallONE_1team/commit/8e32ad3). [개발 PR #20](https://github.com/ssw12099/openSW_InstallONE_1team/pull/20). main에는 개발 변경, test에는 그 변경과 이 발표 자료를 반영합니다.
+앱·EXE 검증 기준 개발 커밋: [`8e32ad3`](https://github.com/ssw12099/openSW_InstallONE_1team/commit/8e32ad3). [개발 PR #20](https://github.com/ssw12099/openSW_InstallONE_1team/pull/20). 이후 Windows 권한 의존 테스트 실행 조건을 [PR #24](https://github.com/ssw12099/openSW_InstallONE_1team/pull/24)에서 보완했습니다. 현재 main과 test에는 개발 변경과 이 발표 자료를 함께 반영합니다.
 
 검사 과정에서 재조회 결과를 무시한 AI 답변과 버전 요청 분류 오류를 발견해 수정했습니다. 줄바꿈 반영 도중에는 설정 변경 감지로 이전 계획 실행이 거부되어, 소스를 고정한 상태에서 전체 AI 시나리오를 다시 수행했습니다. 초기 실패와 중단 기록도 로컬 검증 폴더에 보존했습니다.
 

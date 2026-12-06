@@ -3,7 +3,7 @@
 오픈소스SW의 이해 기말 대체 프로젝트 — 실습실 개발환경 설치 서비스.
 팀원: 소선웅, 강건우, 지재헌, 신정빈.
 
-**이 `test` 브랜치는 현재 개발 변경에 발표·배포 준비를 더한 기준입니다.**
+**현재 `main`과 `test`는 개발 변경과 발표·배포 준비 자료를 함께 반영한 동일한 기준입니다.**
 
 - [기능 상세·프로토타입 리빌딩·Git 협업·시연 대본](docs/presentation/DEMO_GUIDE.md)
 - [사용 서비스와 기술 스택](docs/presentation/TECH_STACK.md)
@@ -15,7 +15,7 @@
 
 **[EXE 포함 테스트 ZIP 다운로드](https://github.com/ssw12099/openSW_InstallONE_1team/archive/refs/heads/test.zip)**
 
-> 현재는 정식 Release가 아닌 팀 개발·노트북 테스트용 준비판입니다. **`test` 브랜치 → Code → Download ZIP**에 검증용 소스와 실행 파일이 함께 들어 있습니다. `main`은 현재 개발 기준, `test`는 발표·배포 준비 기준입니다.
+> 현재는 정식 Release가 아닌 팀 개발·노트북 테스트용 준비판입니다. **`test` 브랜치 → Code → Download ZIP**에 검증용 소스와 실행 파일이 함께 들어 있습니다. 현재 `main`과 `test`의 소스·실행 파일·발표 자료는 같습니다.
 
 1. 위 ZIP을 받아 **전체 압축을 풀고 `InstallONE-테스트` 폴더를 엽니다**. `InstallONE.exe`와 `_internal` 폴더를 함께 두세요.
 2. 관리 PC에서 **InstallONE.exe**를 실행합니다. Python·Node·Git을 별도로 설치할 필요가 없습니다.
@@ -70,7 +70,7 @@
 
 ## 진행 방식
 
-개인별 `prototype/*` 브랜치에서 프로토타입을 만든 뒤 `integration/fr01`에서 공통 흐름을 리빌딩하고, 기능 브랜치와 PR로 좌석 배치·연결·설치·채팅을 통합했습니다. 현재는 `main`에 개발 변경을, `test`에 개발 변경과 발표·배포 준비를 반영합니다. 과거 비교표의 빈 항목은 선정 근거로 간주하지 않습니다.
+개인별 `prototype/*` 브랜치에서 프로토타입을 만든 뒤 `integration/fr01`에서 공통 흐름을 리빌딩하고, 기능 브랜치와 PR로 좌석 배치·연결·설치·채팅을 통합했습니다. 현재는 `main`과 `test`에 개발 변경과 발표·배포 준비를 함께 반영합니다. 과거 비교표의 빈 항목은 선정 근거로 간주하지 않습니다.
 
 12/8 1차 발표, 12/15 최종 발표 계획입니다. 구현은 Python/FastAPI·SQLite·React/Vite이며 HaiGPT의 구조화 응답을 서버가 검증한 뒤, 사용자가 확인한 계획만 OpenSSH/PowerShell로 실행합니다.
 

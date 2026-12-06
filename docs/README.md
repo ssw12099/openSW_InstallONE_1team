@@ -8,7 +8,7 @@
 | prototype-review.md | 동일 기준 비교·선정 이유 | 전체 비교 후 통합 담당 정리 |
 | decisions.md | 합의한 운영·방향 기록 | 결정 발생 시 |
 | submissions/ | 계획서·1차·최종 발표 제출본 | 담당 배정 후 |
-| presentation/ | 기능 상세·기술 스택·Git 협업·시연 순서·공유 가능한 검증 화면 | test 브랜치의 발표·배포 준비 자료 |
+| presentation/ | 기능 상세·기술 스택·Git 협업·시연 순서·공유 가능한 검증 화면 | main·test 공통 발표·배포 준비 자료 |
 
 일정·진행 상태는 progress.md, 상세 근거는 개인 로그, 할 일·담당·완료 기준은 GitHub Issues에 기록합니다.
 현재 구현과 PR 반영 상태는 [현황](progress.md)과 [발표 검증 기록](presentation/RELEASE_CHECK.md)을 확인합니다. 초기 템플릿이나 비어 있는 비교표는 실제 합의·검증의 근거로 사용하지 않습니다.
