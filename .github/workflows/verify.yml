@@ -29,7 +29,13 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: python -m pip install -r requirements.lock.txt
       - run: python -m pip check
-      - run: python -B -X utf8 -m unittest discover -s tests -v
+      - name: Run backend tests with administrator privileges
+        run: |
+          $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+          if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+            throw 'Administrator privileges are required; ACL and preparation tests must not be skipped in CI.'
+          }
+          python -B -X utf8 -m unittest discover -s tests -v
       - run: npm ci
         working-directory: development/frontend
       - run: npm test

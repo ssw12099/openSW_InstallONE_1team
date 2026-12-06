@@ -1,5 +1,6 @@
 """Run the production first-preparation flow with isolated Windows/SSH/package fixtures."""
 import base64
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@unittest.skipUnless(os.name == 'nt', 'Windows PowerShell and real temporary ACLs')
+@unittest.skipUnless(os.name == 'nt' and ctypes.windll.shell32.IsUserAnAdmin(),
+                     '최초 준비·복구 검사는 관리자 권한의 Windows 터미널에서 실행하세요.')
 class FirstPreparationTests(unittest.TestCase):
     def run_preparation(self, scenario, root=None, restore=None):
         resume = root is not None
@@ -70,27 +72,42 @@ class FirstPreparationTests(unittest.TestCase):
                     self.assertEqual(str(rules['InstallONE-SSH-HostOnly']['Enabled']).lower(), 'false')
 
     def test_preflight_and_dependency_failures_leave_existing_ssh_unchanged(self):
-        for scenario in ('policy', 'block', 'range', 'reserved', 'foreign-service', 'pending-reboot', 'dependency-failure', 'cli-version-failure', 'catalog-failure'):
+        for scenario, expected in (
+            ('policy', 'School-SSH-GPO'),
+            ('block', 'SSH 차단 규칙을 확인해야 합니다: School-SSH-Block'),
+            ('range', '관리 PC 외에도 SSH를 허용하는 규칙이 있습니다: InstallONE-SSH-TooBroad'),
+            ('reserved', 'InstallONE-SSH 이름을 다른 용도로 사용하는 규칙이 있습니다'),
+            ('foreign-service', 'SSH 서비스 실행 경로 또는 계정이 Windows 기본 OpenSSH와 다릅니다'),
+            ('pending-reboot', 'Windows 재부팅 대기 상태입니다'),
+            ('dependency-failure', 'injected WinGet repair failure'),
+            ('cli-version-failure', 'injected WinGet repair failure'),
+            ('catalog-failure', 'WinGet 공식 프로그램 목록을 조회하지 못했습니다'),
+        ):
             with self.subTest(scenario=scenario):
                 root, code, output, before, after = self.run_preparation(scenario)
                 self.assertNotEqual(code, 0, output)
+                self.assertIn(expected, output)
                 self.assertFalse(after['mutations'], output)
-                self.assertEqual(before['rules'], after['rules'])
-                self.assertEqual(before['acls'], after['acls'])
-                self.assertEqual(after['serviceState'], 'Running')
+                self.assertEqual(before['rules'], after['rules'], output)
+                self.assertEqual(before['acls'], after['acls'], output)
+                self.assertEqual(after['serviceState'], 'Running', output)
                 self.assertIn('PasswordAuthentication yes', (root / 'ssh/sshd_config').read_text())
                 self.assertFalse((root / 'InstallONE-setup.json').exists())
                 if scenario == 'policy':
-                    self.assertIn('School-SSH-GPO', output)
                     self.assertIn('Other-SSH-Rule', output)
-                if scenario == 'catalog-failure':
-                    self.assertIn('WinGet 공식 프로그램 목록을 조회하지 못했습니다', output)
 
     def test_failed_conversion_restores_configuration_keys_rules_and_service(self):
-        for scenario in ('firewall-failure', 'service-failure', 'policy-failure', 'output-failure'):
+        for scenario, expected in (
+            ('firewall-failure', 'injected firewall failure after creation'),
+            ('service-failure', 'injected service failure'),
+            ('policy-failure', 'SSH 적용 설정이 안전한 설치 정책과 다릅니다: passwordauthentication'),
+            ('output-failure', '최종 서비스·방화벽 상태를 확인하고 등록 파일을 저장합니다'),
+        ):
             with self.subTest(scenario=scenario):
                 root, code, output, before, after = self.run_preparation(scenario)
                 self.assertNotEqual(code, 0, output)
+                self.assertIn(expected, output)
+                self.assertIn('SSH 설정·키·방화벽·서비스를 실행 전 상태로 복원했습니다', output)
                 self.assertEqual(before['rules'], after['rules'], output)
                 self.assertEqual(before['acls'], after['acls'], output)
                 self.assertEqual(after['serviceState'], before['serviceState'], output)
@@ -100,41 +117,48 @@ class FirstPreparationTests(unittest.TestCase):
                 self.assertEqual((root / 'ssh/ssh_host_ed25519_key').read_text(), 'ORIGINAL-PRIVATE-KEY-FIXTURE')
                 self.assertFalse((root / 'InstallONE-setup.json').exists(), output)
                 self.assertFalse((root / 'ssh/installone_authorized_keys').exists(), output)
-                self.assertEqual(len(list((root / 'InstallONE-setup-backups').glob('*/state.json'))), 1)
+                self.assertEqual(len(list((root / 'InstallONE-setup-backups').glob('*/state.json'))), 1, output)
                 if scenario == 'output-failure':
                     self.assertEqual((root / 'output/pc-1.json').read_text(), 'previous-registration')
 
     def test_restart_required_does_not_leave_a_completed_record_or_running_new_service(self):
         root, code, output, before, after = self.run_preparation('restart')
         self.assertNotEqual(code, 0, output)
+        self.assertIn('Windows 기능 준비에 재부팅이 필요합니다', output)
         self.assertFalse((root / 'InstallONE-setup.json').exists(), output)
-        self.assertEqual(after['serviceState'], 'Stopped')
-        self.assertEqual(after['startMode'], 'Manual')
+        self.assertEqual(after['serviceState'], 'Stopped', output)
+        self.assertEqual(after['startMode'], 'Manual', output)
 
     def test_retry_after_rollback_and_repeat_registration(self):
         for scenario in ('firewall-failure', 'service-failure', 'restart'):
             with self.subTest(scenario=scenario):
                 root, code, output, before, after = self.run_preparation(scenario)
                 self.assertNotEqual(code, 0, output)
+                self.assertIn('SSH 설정·키·방화벽·서비스를 실행 전 상태로 복원했습니다', output)
                 for attempt in range(2):
                     root, code, output, before, after = self.run_preparation('retry', root)
                     self.assertEqual(code, 0, output)
                     self.assertTrue((root / 'output/pc-1.json').is_file())
-                    self.assertEqual(after['serviceState'], 'Running')
+                    self.assertEqual(after['serviceState'], 'Running', output)
 
     def test_manual_restore_and_invalid_backup_rejected_before_changes(self):
         root, code, output, original, after = self.run_preparation('existing')
         self.assertEqual(code, 0, output)
         state_file = next((root / 'InstallONE-setup-backups').glob('*/state.json'))
         state = json.loads(state_file.read_text(encoding='utf-8'))
-        for field, value in (('computer', 'WRONG-PC'), ('service_start', 'invalid'), ('folder_sddl', 'invalid'),
-                             ('files', state['files'] + [dict(name='../escape', existed=False)])):
+        for field, value, expected in (
+            ('computer', 'WRONG-PC', '이 PC에서 만든 백업이 아닙니다'),
+            ('service_start', 'invalid', 'SSH 서비스 상태 백업이 올바르지 않습니다'),
+            ('folder_sddl', 'invalid', 'sddlForm'),
+            ('files', state['files'] + [dict(name='../escape', existed=False)], '허용되지 않은 백업 경로입니다'),
+        ):
             with self.subTest(field=field):
                 state_file.write_text(json.dumps(dict(state, **{field: value})), encoding='utf-8')
                 root, code, output, before, after = self.run_preparation('restore', root, state_file.parent)
                 self.assertNotEqual(code, 0, output)
-                self.assertFalse(after['mutations'])
-                self.assertEqual(before['acls'], after['acls'])
+                self.assertIn(expected, output)
+                self.assertFalse(after['mutations'], output)
+                self.assertEqual(before['acls'], after['acls'], output)
         state_file.write_text(json.dumps(state), encoding='utf-8')
         root, code, output, before, after = self.run_preparation('restore', root, state_file.parent)
         self.assertEqual(code, 0, output)

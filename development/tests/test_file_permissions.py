@@ -1,6 +1,7 @@
 """Exercise actual Windows ACLs in a temporary tree, never project or user files."""
 import json
 import base64
+import ctypes
 import os
 from pathlib import Path
 import subprocess
@@ -42,6 +43,8 @@ class FilePermissionsTests(unittest.TestCase):
             for path in (env, record):
                 self.assertIn(b'D:P', acl(path))
 
+    @unittest.skipUnless(os.name == 'nt' and ctypes.windll.shell32.IsUserAnAdmin(),
+                         '소유권 변경 검사는 관리자 권한의 Windows 터미널에서 실행하세요.')
     def test_python_and_pc_setup_refuse_untrusted_owners_without_changing_acl(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = private_directory(Path(temporary) / 'private')
