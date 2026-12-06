@@ -3,6 +3,14 @@
 오픈소스SW의 이해 기말 대체 프로젝트 — 실습실 개발환경 설치 서비스.
 팀원: 소선웅, 강건우, 지재헌, 신정빈.
 
+**이 `test` 브랜치는 현재 개발 변경에 발표·배포 준비를 더한 기준입니다.**
+
+- [기능 상세·프로토타입 리빌딩·Git 협업·시연 대본](docs/presentation/DEMO_GUIDE.md)
+- [사용 서비스와 기술 스택](docs/presentation/TECH_STACK.md)
+- [최종 검증 결과·실행 파일 식별·발표 전 확인](docs/presentation/RELEASE_CHECK.md)
+
+발표 자료에는 자동 검증에서 캡처한 화면 4개를 포함했습니다. 체험 화면, 실제 AI 테스트, 실제 VM 시험의 근거를 구분합니다. 정식 Release나 코드 서명 배포는 아직 아닙니다.
+
 ## 다운로드하고 시작하기
 
 **[EXE 포함 테스트 ZIP 다운로드](https://github.com/ssw12099/openSW_InstallONE_1team/archive/refs/heads/test.zip)**
