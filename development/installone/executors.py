@@ -17,7 +17,7 @@ VERIFICATION_MESSAGES = {
     'inventory_ambiguous': '설치 목록에 같은 패키지가 여러 개 있어 하나의 설치로 확인할 수 없습니다.',
     'scope_unverified': '설치 목록 버전은 확인했지만 요청한 사용자 범위의 제품 코드·버전을 확인하지 못했습니다. 잘못된 범위에 설치됐다는 뜻은 아닙니다.',
     'shortcut_failed': '설치는 확인했지만 시작 메뉴 바로가기를 준비하지 못했습니다. 기존 바로가기와 설치 경로를 확인하세요.',
-    'launch_failed': '설치는 확인했지만 시작 메뉴·명령 실행 경로를 준비하지 못했습니다. 기존 바로가기·설치 위치·환경 변수 권한을 확인하세요.',
+    'launch_failed': '설치는 확인했지만 시작 메뉴·명령 실행 경로를 준비하지 못했습니다. 같은 프로그램을 다시 요청해 기존 설치의 실행 준비를 진행하세요. 계속 실패하면 바로가기·설치 위치·환경 변수 권한을 확인하세요.',
 }
 
 CONNECTION_MESSAGES = {
@@ -27,6 +27,18 @@ CONNECTION_MESSAGES = {
     'network_unreachable': '대상 주소로 가는 네트워크 경로를 찾지 못했습니다. IP·네트워크 연결을 확인하세요.',
     'response_timeout': 'SSH 명령의 응답 대기 시간을 초과했습니다. 대상 PC의 서비스·처리 상태를 확인하세요.',
     'ssh_start_failed': '관리 PC에서 SSH 실행 파일을 시작하지 못했습니다. OpenSSH 클라이언트 설치·실행 권한을 확인하세요.',
+}
+
+PACKAGE_MANAGER_MESSAGES = {
+    'package_manager_timeout': 'PC 연결은 확인했지만 WinGet 프로그램 조회가 응답하지 않았습니다. Python과 다른 설치 경로입니다. 대상 PC에서 WinGet 실행 환경을 확인하세요.',
+    'package_manager_error': 'WinGet이 요청한 프로그램·버전 또는 설치 목록을 조회하지 못했습니다. 대상 PC의 WinGet 실행 환경과 프로그램 버전을 확인하세요.',
+}
+
+REVIEW_MESSAGES = {
+    'installer_running': '대상 PC에서 설치 작업이 아직 실행 중입니다. 설치 창이 끝난 뒤 다시 확인하세요. 같은 버튼을 연속해서 누를 필요는 없습니다.',
+    'reboot_required': '대상 PC의 재부팅이 필요합니다. 작업을 저장하고 대상 PC를 재부팅한 뒤 설치 상태를 다시 확인하세요.',
+    'marker_unverified': '이전 설치의 종료 기록을 확인할 수 없습니다. 대상 PC에서 설치가 진행 중인지 확인하고, 작업을 저장해 재부팅한 뒤 다시 확인하세요. 재확인 버튼만 반복해서 눌러서는 해제되지 않습니다.',
+    'recheck_required': '종료된 설치의 결과를 확인해야 합니다. 해당 작업의 설치 상태 다시 확인을 눌러 주세요.',
 }
 
 
@@ -114,20 +126,17 @@ class SSHExecutor:
         script = "$config = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encoded_config + "')) | ConvertFrom-Json\n"
         script += (ASSETS / 'scripts/launch_tools.ps1').read_text(encoding='utf-8-sig') + '\n'
         script += (ASSETS / 'scripts' / ('winget_task.ps1' if is_winget else 'python_task.ps1')).read_text(encoding='utf-8-sig')
-        # Windows OpenSSH's default cmd shell limits command length; compress the fixed script.
+        # A newline frames the payload without waiting for SSH to close its input pipe.
         compressed = base64.b64encode(gzip.compress(script.encode(), mtime=0)).decode()
-        wrapper = "$m=[IO.MemoryStream]::new([Convert]::FromBase64String('" + compressed + "'));$g=[IO.Compression.GzipStream]::new($m,[IO.Compression.CompressionMode]::Decompress);$r=[IO.StreamReader]::new($g);& ([scriptblock]::Create($r.ReadToEnd()))"
-        # The wrapper is fixed ASCII; only base64 data varies, so shell metacharacters cannot enter it.
+        wrapper = "$m=[IO.MemoryStream]::new([Convert]::FromBase64String([Console]::In.ReadLine()));$g=[IO.Compression.GzipStream]::new($m,[IO.Compression.CompressionMode]::Decompress);$r=[IO.StreamReader]::new($g);& ([scriptblock]::Create($r.ReadToEnd()))"
         command = 'powershell.exe -NoLogo -NoProfile -NonInteractive -Command "' + wrapper + '"'
-        if len(command) > 8000:
-            return {'status': 'configuration_error'}
         args = ['ssh', '-F', 'NUL' if os.name == 'nt' else '/dev/null', '-T',
                 '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes', '-o', 'StrictHostKeyChecking=yes',
                 '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=2',
                 '-o', f'UserKnownHostsFile={credential["known_hosts"]}', '-i', credential['identity_file'],
                 '-p', str(device['port']), f'{credential["user"]}@{device["host"]}', command]
         try:
-            completed = self.runner(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout,
+            completed = self.runner(args, input=compressed + '\n', capture_output=True, timeout=timeout,
                                     text=True, encoding='utf-8', errors='replace',
                                     creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             if completed.returncode == 255:
@@ -184,6 +193,10 @@ class SSHExecutor:
                     return {'status': 'verification_failed'}
             result = {key: value[key] for key in ('status', 'device_uuid', 'package_id', 'version', 'example', 'pip', 'scope',
                     'verification', 'scope_verified', 'student_verified', 'installer_exit_code') if key in value}
+            if is_winget and value['status'] == 'unknown' and value.get('reason') == 'package_manager_error':
+                result.update(reason='package_manager_error', message=PACKAGE_MANAGER_MESSAGES['package_manager_error'])
+            if value['status'] == 'busy' and value.get('reason') in REVIEW_MESSAGES:
+                result.update(reason=value['reason'], message=REVIEW_MESSAGES[value['reason']])
             if type(value.get('launch_ready')) is bool:
                 result['launch_ready'] = value['launch_ready']
             if not is_winget and value['status'] == 'verification_failed' and value.get('reason') == 'launch_failed':
@@ -203,7 +216,12 @@ class SSHExecutor:
                     if reason == 'version_mismatch':
                         result['message'] += f" 요청: {profile['version']} / 조회: {version or '미확인'}."
             return result
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as error:
+            stderr = error.stderr or b''
+            if isinstance(stderr, bytes):
+                stderr = stderr.decode('utf-8', errors='replace')
+            if is_winget and action != 'install' and 'INSTALLONE_WINGET_CHECK' in stderr.splitlines():
+                return {'status': 'unknown', 'reason': 'package_manager_timeout'}
             return {'status': 'unknown', 'reason': 'response_timeout'}
         except OSError:
             return {'status': 'unknown', 'reason': 'ssh_start_failed'}
@@ -226,7 +244,9 @@ class SSHExecutor:
                   'configuration_error': '승인 대상·로컬 자격 증명·호스트 주소 설정을 확인하세요.',
                   'package_manager_missing': 'PC 준비 도구에서 프로그램 설치 기능(WinGet)을 준비하세요.',
                   'busy': '진행 중이거나 이전 실행 표시가 남아 있습니다. 관리자 확인 필요.'}
-        message = CONNECTION_MESSAGES.get(value.get('reason')) or labels.get(value['status'], '연결/준비 상태 미확인. 네트워크·서비스·정책을 점검하세요. 전원 상태는 단정할 수 없습니다.')
+        message = REVIEW_MESSAGES.get(value.get('reason')) or PACKAGE_MANAGER_MESSAGES.get(value.get('reason')) or CONNECTION_MESSAGES.get(value.get('reason')) or labels.get(value['status'], '연결/준비 상태 미확인. 네트워크·서비스·정책을 점검하세요. 전원 상태는 단정할 수 없습니다.')
+        if value['status'] == 'ready':
+            message += ' 요청한 WinGet 프로그램·버전 조회 확인.' if profile.get('engine') == 'winget' else ' 다른 프로그램의 설치 준비는 설치 시작 시 추가로 점검합니다.'
         return {**value, 'message': message}
 
     def run(self, device, profile, emit):
@@ -235,8 +255,9 @@ class SSHExecutor:
         emit('connection', 'SSH 인증·장치 식별·권한 확인 (최대 45초)')
         ready = self.readiness(device, profile)
         if ready['status'] != 'ready':
-            return {'status': 'needs_review' if ready['status'] in ('busy', 'unknown') else 'connection_failed',
-                    'reason': ready['status'], 'message': ready['message']}
+            return {'status': 'needs_review' if ready['status'] == 'busy' else 'connection_failed',
+                    'reason': ready.get('reason', ready['status']),
+                    'message': ready['message'] + ' 이번 작업의 설치 명령은 보내지 않았습니다.'}
         checks = '패키지 ID·설치 목록 버전' if profile.get('engine') == 'winget' else '버전·예제 42·pip'
         if launch_info(profile):
             checks += '·시작 메뉴·PATH'
@@ -248,7 +269,9 @@ class SSHExecutor:
         if probe['status'] in ('invalid', 'verification_failed'):
             return {**probe, 'status': 'verification_failed', 'message': probe.get('message', '기존 전용 경로 검증 실패. 덮어쓰지 않았습니다.')}
         if probe['status'] != 'missing' and not (probe['status'] == 'verified' and needs_launch):
-            return {'status': 'needs_review', 'reason': probe['status'], 'message': '기존 설치 상태 불명. 설치 명령을 보내지 않았습니다.'}
+            return {'status': 'needs_review' if probe['status'] == 'busy' else 'connection_failed',
+                    'reason': probe.get('reason', probe['status']),
+                    'message': (REVIEW_MESSAGES.get(probe.get('reason')) or PACKAGE_MANAGER_MESSAGES.get(probe.get('reason')) or CONNECTION_MESSAGES.get(probe.get('reason')) or '기존 설치 상태를 확인하지 못했습니다.') + ' 이번 작업의 설치 명령은 보내지 않았습니다.'}
         emit('install', '기존 설치의 시작 메뉴·명령 실행 경로 준비' if probe['status'] == 'verified' else '등록한 출처에서 다운로드·설치 요청 (최대 900초, 세부 진행률 미수집)')
         result = self.call(device, profile, 'install', timeout=900)
         emit('verification', checks + ' 결과 확인')
@@ -273,7 +296,8 @@ class SSHExecutor:
             return {'status': 'not_installed', 'message': '전용 설치 없음·진행 표시 없음 확인. 새 계획 확인 후 재시도 가능.'}
         if result['status'] in ('invalid', 'verification_failed'):
             return {**result, 'status': 'verification_failed', 'message': result.get('message', '진행 표시 없음, 기존 설치 검증 실패. 관리자 점검 필요.')}
-        return {'status': 'needs_review', 'reason': result['status'], 'message': '설치 진행 또는 상태 불명. 잠금 유지. VM에서 진행 표시와 프로세스를 확인하세요.'}
+        return {'status': 'needs_review', 'reason': result.get('reason', result['status']),
+                'message': (REVIEW_MESSAGES.get(result.get('reason')) or PACKAGE_MANAGER_MESSAGES.get(result.get('reason')) or CONNECTION_MESSAGES.get(result.get('reason')) or '설치 진행 여부를 확인하지 못했습니다. 대상 PC의 연결과 설치 진행 상태를 확인해 주세요.') + ' 확인 전까지 다른 프로그램 설치도 보류됩니다.'}
 
     def bundle(self, device, profile, emit, review=False):
         main = {k: v for k, v in profile.items() if k != 'dependencies'}

@@ -373,7 +373,7 @@ class WingetBoundaryTests(unittest.TestCase):
             self.assertEqual(self.engine.call(self.device,self.profile,'probe')['status'],'verification_failed')
         command=self.runner.call_args.args[0][-1]
         self.assertLess(len(command),8000)
-        script=gzip.decompress(base64.b64decode(re.search(r"FromBase64String\('([^']+)'\)",command)[1])).decode()
+        script=gzip.decompress(base64.b64decode(self.runner.call_args.kwargs['input'])).decode()
         self.assertIn('Install-WinGetPackage',script)
         self.assertNotIn('python_task',script)
         self.assertIn('-MatchOption Equals',script)

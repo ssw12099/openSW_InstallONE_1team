@@ -79,9 +79,9 @@ export function resultSummary(result, stage) {
     installed: '설치가 완료됐어요.', reused: '이미 설치된 프로그램을 사용할 수 있어요.',
     verified_after_review: '설치된 프로그램을 확인했어요.',
     mock_installed: '새로 설치된 경우의 체험 결과입니다.', mock_reused: '이미 설치된 경우의 체험 결과입니다.',
-    connection_failed: 'PC에 연결할 수 없어요. PC 연결 화면에서 상태를 확인해 주세요.',
+    connection_failed: '설치 전 연결·준비 점검을 마치지 못했어요. 설치 명령은 보내지 않았습니다.',
     install_failed: '설치를 마치지 못했어요.', verification_failed: '설치 결과를 확인하지 못했어요.',
-    needs_review: '설치가 끝났는지 다시 확인해 주세요.', not_installed: '설치된 프로그램을 찾지 못했어요.',
+    needs_review: '설치 완료 여부를 아직 확정하지 못했어요.', not_installed: '설치된 프로그램을 찾지 못했어요.',
   }[result.status] || '현재 상태를 확인해 주세요.';
 }
 export function registeredTargets(catalog, lab, records) {

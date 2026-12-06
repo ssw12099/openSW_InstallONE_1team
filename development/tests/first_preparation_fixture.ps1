@@ -108,6 +108,14 @@ function Install-Module { param($Name,$Repository,$Scope,[switch]$Force) if ($Sc
 function Install-PackageProvider { param($Name,$MinimumVersion,[switch]$Force) if ($Scenario -ne 'fresh-module') { throw 'Unexpected package provider installation' }; $script:mutations += 'install:provider' }
 function Get-WinGetVersion { if ($Scenario -eq 'dependency-failure') { throw 'injected WinGet failure' }; 'fixture-version' }
 function Repair-WinGetPackageManager { param([switch]$AllUsers) throw 'injected WinGet repair failure' }
+function winget.exe {
+    $global:LASTEXITCODE=0
+    if ($args[0] -eq '--version') {
+        if ($Scenario -eq 'cli-version-failure') { $global:LASTEXITCODE=1 }; return
+    }
+    if (($args -join ' ') -cne 'show --id Git.Git --exact --source winget --accept-source-agreements --disable-interactivity') { throw 'Unexpected WinGet command' }
+    if ($Scenario -eq 'catalog-failure') { $global:LASTEXITCODE=1 }
+}
 function Get-ItemProperty { param($LiteralPath,$Name,$ErrorAction) if ($Scenario -eq 'pending-reboot') { [pscustomobject]@{PendingFileRenameOperations=@('fixture')} } }
 function Test-Path {
     [CmdletBinding()] param($LiteralPath,$Path)

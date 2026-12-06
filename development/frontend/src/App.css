@@ -8,10 +8,18 @@
 .job-context p { margin-top: 5px; font-size: 12px; }
 .ai-response-info { margin: 12px 0; color: #506785; font-size: 12px; }
 .bubble p { white-space: pre-wrap; overflow-wrap: anywhere; }
-.conversation { max-height: 420px; overflow-y: auto; }
+.conversation { max-height: 420px; overflow-y: auto; scroll-margin-top: 24px; }
 .turn-feedback:not(:empty) { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 14px 0; padding: 13px 15px; border: 1px solid #cbd8fa; border-radius: 10px; background: #f1f5ff; color: #3153a0; font-size: 14px; }
 .turn-feedback p { margin-top: 3px; font-size: 12px; }
-.turn-feedback .text-button { margin-left: auto; }
+.error-dialog { border: 2px solid #dc674c; padding: 28px; box-shadow: 0 20px 80px #17243b55; }
+.error-dialog::backdrop { background: #15243b99; }
+.error-dialog h2 { display: flex; align-items: center; gap: 10px; color: #9d301f; }
+.error-dialog #error-message { color: #27364c; font-size: 16px; line-height: 1.7; margin: 20px 0 24px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.error-dialog .button-group { justify-content: flex-end; flex-wrap: wrap; white-space: normal; }
+.blocked-install { margin: 18px 0; padding: 20px; border: 2px solid #e3a35f; border-radius: 10px; background: #fff5e9; color: #633c13; }
+.blocked-install h3 { display: flex; align-items: center; gap: 8px; }
+.blocked-install p { margin: 10px 0; font-size: 14px; }
+.blocked-install button { margin: 6px 8px 6px 0; }
 .turn-feedback.error { border-color: #edc9c9; background: #fff5f5; color: #9c3939; }
 .suggestions button.active-request:disabled { display: inline-flex; align-items: center; gap: 6px; opacity: 1; color: #284eae; background: #e9efff; border-color: #94adeb; }
 .pending-answer p { display: flex; align-items: center; gap: 9px; color: #3153a0; }

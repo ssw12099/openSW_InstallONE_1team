@@ -16,7 +16,7 @@ import httpx
 from fastapi.testclient import TestClient
 from fastapi.staticfiles import StaticFiles
 from installone.ai import AIError, Interpreter, strict_json
-from installone.executors import MockExecutor, SSHExecutor
+from installone.executors import MockExecutor, SSHExecutor, CONNECTION_MESSAGES
 from installone.maintenance import backup_records, restore_records
 from installone.models import AIResult, Device, ProfileEdit, Turn, profile_data
 from installone.service import Service
@@ -80,6 +80,43 @@ class APITests(unittest.TestCase):
                 return result
             time.sleep(.01)
         self.fail('background job timed out')
+
+    def test_requery_releases_only_legacy_checks_without_install_dispatch(self):
+        for dispatched, reason, initial_timeout in [(False, 'response_timeout', True), (True, 'response_timeout', True), (False, 'busy', True), (False, 'response_timeout', False)]:
+            with self.subTest(dispatched=dispatched, reason=reason, initial_timeout=initial_timeout):
+                class LegacyUncertainExecutor(MockExecutor):
+                    def run(engine, device, profile, emit):
+                        emit('connection', 'Connection check')
+                        if dispatched:
+                            emit('install', 'Install request sent')
+                        return {'status': 'needs_review', 'reason': 'unknown', 'message': CONNECTION_MESSAGES['response_timeout'] if initial_timeout else 'Remote installation busy'}
+
+                    def reconcile(engine, device, profile, emit):
+                        return {'status': 'needs_review', 'reason': reason}
+
+                self.service.executor = LegacyUncertainExecutor()
+                job = self.execute(self.plan('1번 파이썬 설치'))
+                result = self.finish(job)
+                device = result['results'][0]['device_id']
+                blocked = self.plan('1번 Git 설치')
+                self.assertEqual(blocked['status'], 'answer')
+                self.assertIn('1번 PC (Python 실습환경)', blocked['question'])
+                self.assertIn('다른 프로그램도', blocked['question'])
+                self.assertNotIn('plan', blocked)
+                self.post(f'/jobs/{job}/devices/{device}/reconcile', {})
+                result = self.finish(job)
+                held = dispatched or reason == 'busy' or not initial_timeout
+                self.assertEqual(result['results'][0]['status'], 'needs_review' if held else 'connection_failed')
+                with self.service.store.connect() as db:
+                    self.assertEqual(bool(db.execute('SELECT 1 FROM locks WHERE device_id=?', (device,)).fetchone()), held)
+                    context = self.service.job_context(db, job, 'demo')
+                self.assertEqual(context['results'][0]['reason'], reason)
+                self.service.executor = MockExecutor({})
+                if held:
+                    self.post(f'/jobs/{job}/devices/{device}/reconcile', {})
+                    self.finish(job)
+                next_job = self.execute(self.plan('1번 Git 설치'))
+                self.assertEqual(self.finish(next_job)['results'][0]['status'], 'mock_installed')
 
     def test_empty_lab_reports_missing_registration_and_preserves_install_request(self):
         with self.service.store.connect(write=True) as db:
@@ -435,13 +472,13 @@ class APITests(unittest.TestCase):
             return original(*args)
         self.service.executor.run = Mock(side_effect=slow)
         plan = self.plan('1번 Python 설치')
+        other = self.plan('1번 Python 설치')
         ref = self.ref(plan)
         self.post('/plans/confirm', ref)
         with ThreadPoolExecutor(8) as pool:
             responses = list(pool.map(lambda _: self.post('/jobs', ref), range(8)))
         self.assertEqual(len({r['job_id'] for r in responses}), 1)
         self.assertEqual(sum(r['created'] for r in responses), 1)
-        other = self.plan('1번 Python 설치')
         self.post('/plans/confirm', self.ref(other))
         self.post('/jobs', self.ref(other), 409)
         gate.set()
@@ -833,6 +870,7 @@ class APITests(unittest.TestCase):
         self.post('/labs/demo/devices', {'devices': [{**a, 'seat': 99, 'host': '192.168.50.19'}]}, 409)
 
     def test_pending_restart_keeps_locks_until_reconciliation(self):
+        other = self.plan('1번 Python 설치')
         with patch.object(self.service.pool, 'submit'):
             job = self.execute(self.plan('1번 Python 설치'))
         self.service.store.recover()
@@ -840,7 +878,9 @@ class APITests(unittest.TestCase):
         self.assertEqual(result['results'][0]['status'], 'needs_review')
         device = result['results'][0]['device_id']
         self.post(f'/devices/{device}/remove', {}, 409)
-        other = self.plan('1번 Python 설치')
+        blocked = self.plan('1번 Python 설치')
+        self.assertEqual(blocked['status'], 'answer')
+        self.assertIn('다른 프로그램도', blocked['question'])
         self.post('/plans/confirm', self.ref(other))
         self.post('/jobs', self.ref(other), 409)
         self.post(f'/jobs/{job}/devices/{device}/reconcile', {})
@@ -1114,6 +1154,36 @@ class APITests(unittest.TestCase):
             self.post(f'/jobs/{failed}/devices/{device}/reconcile', {}, 409)
         with self.service.store.connect() as db:
             self.assertEqual(db.execute('SELECT job_id FROM locks WHERE device_id=?', (device,)).fetchone()[0], newer)
+
+    def test_repeated_review_keeps_reason_until_verified_then_unlocks_new_plan(self):
+        device = self.prepare_remote_fixture()
+        self.service.executor = MockExecutor({1:'needs_review'})
+        job = self.execute(self.plan('1번 Python 설치'))
+        device_id = self.finish(job)['results'][0]['device_id']
+        runner = Mock()
+        self.service.executor = SSHExecutor(self.settings, runner=runner)
+        for reason in ('installer_running', 'marker_unverified', 'reboot_required'):
+            runner.return_value = subprocess.CompletedProcess([], 0, json.dumps(dict(
+                status='busy', reason=reason, device_uuid=device['device_uuid'])), '')
+            self.post(f'/jobs/{job}/devices/{device_id}/reconcile', {})
+            result = self.finish(job)
+            self.assertEqual(result['results'][0]['detail']['reason'], reason)
+            with self.service.store.connect() as db:
+                context = self.service.job_context(db, job, 'demo')['results'][0]
+                self.assertTrue(context['locked'])
+                self.assertEqual(context['reason'], reason)
+            self.assertNotIn('plan', self.plan('1번 Python 설치'))
+        payload = dict(status='verified', device_uuid=device['device_uuid'], version='3.14.7', example='42',
+                       pip='26.2.1', scope='machine', student_verified=False, launch_ready=True)
+        runner.return_value = subprocess.CompletedProcess([], 0, json.dumps(payload), '')
+        with patch.object(SSHExecutor, 'run', side_effect=AssertionError('Requery must never install')):
+            self.post(f'/jobs/{job}/devices/{device_id}/reconcile', {})
+            result = self.finish(job)
+        self.assertEqual(result['results'][0]['status'], 'verified_after_review')
+        with self.service.store.connect() as db:
+            self.assertIsNone(db.execute('SELECT 1 FROM locks').fetchone())
+        self.assertIn('plan', self.plan('1번 Python 설치'))
+        self.assertEqual(runner.call_count, 4)
 
     def test_explicit_requery_uses_current_configuration_without_reapproving_install(self):
         device = self.prepare_remote_fixture()

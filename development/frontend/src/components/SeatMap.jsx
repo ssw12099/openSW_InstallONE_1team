@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { LayoutGrid, ArrowUpRight, Check } from 'lucide-react';
+import { LayoutGrid, ArrowUpRight, Check, X } from 'lucide-react';
 import { label } from '../api';
 import { formatSeats, layoutFor, seatAt, unplaced } from '../layout';
 
@@ -11,6 +11,7 @@ const toneOf = status => OK.includes(status) ? 'ok' : BAD.includes(status) ? 'ba
 
 // Read-only classroom map on the install page: pick seats by click or drag and put them into the request.
 export default function SeatMap({ devices, saved, mock, onUse, onEdit }) {
+  const [closed, setClosed] = useState(() => localStorage.getItem('installone-seat-map-closed') === 'true');
   const [picked, setPicked] = useState([]);
   const [filter, setFilter] = useState(null);
   const [dragging, setDragging] = useState(false);
@@ -20,6 +21,11 @@ export default function SeatMap({ devices, saved, mock, onUse, onEdit }) {
     return () => document.removeEventListener('mouseup', stop);
   }, []);
   if (!devices.length) return null;
+  function showMap(show) {
+    setClosed(!show);
+    localStorage.setItem('installone-seat-map-closed', String(!show));
+  }
+  if (closed) return <button className="secondary-button" onClick={() => showMap(true)}><LayoutGrid size={18}/>좌석 배치도 열기</button>;
   const seats = devices.map(d => d.seat);
   const layout = layoutFor(saved, seats);
   const cellSeat = seatAt(layout);
@@ -37,7 +43,8 @@ export default function SeatMap({ devices, saved, mock, onUse, onEdit }) {
   return <section className="panel seat-map-panel" aria-label="좌석 배치도">
     <div className="panel-heading"><span className="section-icon"><LayoutGrid size={20}/></span><h2>좌석 배치도</h2><span className="count">{devices.length}대</span>
       {!layout.saved && <span className="muted map-note">아직 배치를 저장하지 않아 기본 4줄로 보여 줍니다</span>}
-      <button className="text-button" onClick={onEdit}>배치 편집 <ArrowUpRight size={15}/></button></div>
+      <button className="text-button" onClick={onEdit}>배치 편집 <ArrowUpRight size={15}/></button>
+      <button className="secondary-button" aria-label="좌석 배치도 닫기" onClick={() => showMap(false)}><X size={18}/>닫기</button></div>
     <div className="seat-filters">{TONES.filter(([key]) => counts[key]).map(([key, title]) =>
       <button key={key} className={`tone-${key}`} aria-pressed={filter === key} onClick={() => setFilter(filter === key ? null : key)}>
         {mock && key === 'ok' ? '체험 PC' : title} {counts[key]}</button>)}

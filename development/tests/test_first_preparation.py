@@ -70,7 +70,7 @@ class FirstPreparationTests(unittest.TestCase):
                     self.assertEqual(str(rules['InstallONE-SSH-HostOnly']['Enabled']).lower(), 'false')
 
     def test_preflight_and_dependency_failures_leave_existing_ssh_unchanged(self):
-        for scenario in ('policy', 'block', 'range', 'reserved', 'foreign-service', 'pending-reboot', 'dependency-failure'):
+        for scenario in ('policy', 'block', 'range', 'reserved', 'foreign-service', 'pending-reboot', 'dependency-failure', 'cli-version-failure', 'catalog-failure'):
             with self.subTest(scenario=scenario):
                 root, code, output, before, after = self.run_preparation(scenario)
                 self.assertNotEqual(code, 0, output)
@@ -83,6 +83,8 @@ class FirstPreparationTests(unittest.TestCase):
                 if scenario == 'policy':
                     self.assertIn('School-SSH-GPO', output)
                     self.assertIn('Other-SSH-Rule', output)
+                if scenario == 'catalog-failure':
+                    self.assertIn('WinGet 공식 프로그램 목록을 조회하지 못했습니다', output)
 
     def test_failed_conversion_restores_configuration_keys_rules_and_service(self):
         for scenario in ('firewall-failure', 'service-failure', 'policy-failure', 'output-failure'):

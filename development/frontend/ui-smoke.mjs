@@ -67,6 +67,19 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
   assert.match(await evaluate('document.body.innerText'),liveAI ? /실제 HaiGPT/ : /체험 모드/);
   if (liveAI) { await click('AI 연결 확인'); await wait(`document.querySelector('.ai-connected')`); }
   await shot('ui-light-desktop');
+  await evaluate("document.querySelector('[aria-label=\"좌석 배치도 닫기\"]').click()");
+  await wait("!document.querySelector('.seat-map-panel')");
+  await evaluate('location.reload()');
+  await wait("document.querySelector('#request') && !document.querySelector('.seat-map-panel')");
+  await click('좌석 배치도 열기');
+  await wait("document.querySelector('.seat-map-panel')");
+  for (const width of [1440, 390]) {
+    await send('Emulation.setDeviceMetricsOverride',{width,height:1050,deviceScaleFactor:1,mobile:width<760});
+    await evaluate("document.querySelector('.seat-map-panel').scrollIntoView({block:'start'})");
+    assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth'), 'Seat map close button must fit');
+    await shot(`ui-seat-map-${width}`);
+  }
+  await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1050,deviceScaleFactor:1,mobile:false});
   await evaluate(`window.keyboardFetch=window.fetch; window.keyboardRequests=0;
     window.fetch=(url,options)=>{if(String(url).endsWith('/api/conversations/turn') && options?.method==='POST') window.keyboardRequests++; return window.keyboardFetch(url,options);};`);
   for (const value of ['', '   ']) {
@@ -238,6 +251,9 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
   await wait("document.querySelector('.job-context') && document.querySelector('#request')");
   assert.ok(await evaluate("document.querySelector('.job-context').textContent.includes('이 작업에 저장된 결과') && document.querySelector('.job-context').textContent.includes('PC를 실시간 점검하거나 설정을 바꾸지는 않습니다')"));
   assert.equal(await evaluate("localStorage.getItem('installone-conversation')"), savedConversationId);
+  await click('작업 결과 보기');
+  await wait("document.querySelectorAll('.result-card').length===4 && scrollY===0");
+  await click('직접 질문하기'); await wait("document.querySelector('.job-context')");
   if (!liveAI) {
     const replies = [];
     for (const question of ['결과·원인 설명', '다음 조치 안내', '비슷한 오류 비교', 'FAQ 초안 만들기']) {
@@ -251,8 +267,8 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
     assert.match(replies[2], /비교할 이전 작업 기록이 없습니다/);
     for (const section of ['증상:', '확인된 근거:', '가능한 원인:', '확인 순서:', '해결 확인 기준:']) assert.ok(replies[3].includes(section));
     await shot('ui-demo-faq');
-    await click('작업 내역'); await wait("document.querySelectorAll('.result-card').length===4");
-    await click('설치 상태 다시 확인');
+    await click('4번 설치 상태 다시 확인');
+    await wait("document.querySelector('h1')?.textContent==='작업 내역'");
     await wait("[...document.querySelectorAll('.result-card .status')].at(-1)?.textContent==='설치 없음 확인'");
     await click('직접 질문하기'); await wait("document.querySelector('.job-context')");
     await click('다음 조치 안내');
@@ -298,7 +314,8 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
     await evaluate("window.releaseFeedback()");
     await wait("document.querySelector('#request') && document.querySelector('[aria-label=\"작업 상담 질문\"]') && ![...document.querySelectorAll('button')].some(b=>b.textContent.includes('처리 중'))");
     await wait("[...document.querySelectorAll('.conversation .bubble.assistant p')].at(-1)?.textContent.includes('체험 기록 기준의 안내')");
-    assert.ok(await evaluate("document.querySelector('.turn-feedback.complete')?.textContent.includes('답변이 도착했어요')"));
+    await wait("document.activeElement===document.querySelector('.bubble.new-answer')");
+    assert.equal(await evaluate("[...document.querySelectorAll('button')].some(b=>b.textContent.includes('답변 보기'))"),false);
     await evaluate("window.feedbackLong=true");
     const faqQuestionsBefore = await evaluate("[...document.querySelectorAll('.bubble.user p')].filter(p=>p.textContent.includes('다른 조교가 참고할 FAQ 초안')).length");
     await click('FAQ 초안 만들기');
@@ -318,16 +335,27 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
     await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1050,deviceScaleFactor:1,mobile:false});
     await evaluate("window.releaseFeedback()");
     await wait("document.querySelector('.conversation')?.textContent.includes('다른 조교가 참고할 FAQ 초안') && ![...document.querySelectorAll('button')].some(b=>b.textContent.includes('처리 중'))");
-    assert.equal(await evaluate("document.querySelector('.pending-answer')===null && !!document.querySelector('.turn-feedback.complete')"),true);
+    assert.equal(await evaluate("document.querySelector('.pending-answer')===null && !!document.querySelector('.bubble.new-answer')"),true);
+    await wait("document.activeElement===document.querySelector('.bubble.new-answer')");
     assert.equal(await evaluate("(()=>{const box=document.querySelector('.conversation'),reply=box.lastElementChild;return Math.abs(reply.getBoundingClientRect().top-box.getBoundingClientRect().top)<3;})()"),true,'Long answer must open at its start');
-    await click('답변 보기');
     await shot('ui-chat-complete');
+    const answerPosition = await evaluate("(()=>{const reply=document.querySelector('.bubble.new-answer'),r=reply.getBoundingClientRect();return {top:r.top,height:innerHeight,focused:document.activeElement===reply};})()");
+    assert.ok(answerPosition.top >= -1 && answerPosition.top < answerPosition.height && answerPosition.focused, 'Long answer starts in the viewport without an extra button: '+JSON.stringify(answerPosition));
     await evaluate("window.fetch=async(...args)=>{if(new URL(args[0],location.origin).pathname==='/api/conversations/turn')throw new Error('검사용 연결 오류');return window.feedbackFetch(...args);}");
     await fill('#request','응답을 못 받아도 남아 있어야 하는 질문'); await click('보내기');
     await wait("document.querySelector('.turn-feedback.error') && !document.querySelector('.pending-answer')");
+    assert.equal(await evaluate("document.querySelector('[role=alertdialog]')?.matches(':modal') && document.querySelector('[role=alertdialog]').contains(document.activeElement)"),true,'Errors must interrupt visibly and receive keyboard focus');
+    await shot('ui-error-dialog');
+    await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+    assert.equal(await evaluate("(()=>{const r=document.querySelector('[role=alertdialog]').getBoundingClientRect();return r.top>=0&&r.left>=0&&r.bottom<=innerHeight&&r.right<=innerWidth;})()"),true,'Error dialog fits the mobile viewport');
+    await shot('ui-error-dialog-mobile');
+    await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1050,deviceScaleFactor:1,mobile:false});
     assert.equal(await evaluate("document.querySelector('#request').value"),'응답을 못 받아도 남아 있어야 하는 질문');
     assert.equal(await evaluate("document.querySelector('.turn-feedback.complete')===null"),true);
-    await evaluate("window.fetch=window.feedbackFetch;document.querySelector('[aria-label=\"오류 닫기\"]').click()");
+    await evaluate("window.fetch=window.feedbackFetch");
+    await click('작업 내역에서 결과 확인');
+    await wait("document.querySelectorAll('.result-card').length===4 && scrollY===0 && !document.querySelector('[role=alertdialog]')");
+    await click('직접 질문하기'); await wait("document.querySelector('#request')");
     await fill('#request','');
     assert.equal((await (await fetch(accessUrl+'api/jobs',{headers:apiHeaders})).json()).length, jobsBeforeResume, 'Support questions must not execute installations');
     await evaluate('location.reload()');
@@ -378,7 +406,8 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
     await fill('#request','1번 Python 설치'); await click('보내기'); await wait("document.querySelector('.plan-box')");
     const before = (await (await fetch(accessUrl+'api/jobs?summary=true',{headers:apiHeaders})).json()).length;
     await evaluate("window.auditOriginalFetch=window.fetch;window.auditDrop=true;window.fetch=async(...args)=>{const response=await window.auditOriginalFetch(...args);if(window.auditDrop&&new URL(args[0],location.origin).pathname==='/api/jobs'&&args[1]?.method==='POST'){window.auditDrop=false;throw new TypeError('audit response lost');}return response;}");
-    await click('1대로 설치 체험하기'); await wait("document.querySelector('.error-box')?.innerText.includes('audit response lost')");
+    await click('1대로 설치 체험하기'); await wait("document.querySelector('[role=alertdialog]')?.innerText.includes('audit response lost')");
+    await click('확인');
     await click('1대로 설치 체험하기'); await wait("document.querySelectorAll('.result-card').length===1 && document.body.innerText.includes('체험 결과 1대 성공')");
     await evaluate("window.fetch=window.auditOriginalFetch");
     const after = (await (await fetch(accessUrl+'api/jobs?summary=true',{headers:apiHeaders})).json()).length;
@@ -403,7 +432,7 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
         j.summary={total:1,completed:1,real_success:${success},mock_success:0,needs_review:${status === 'needs_review' ? 1 : 0}};
         j.plan.profile=${JSON.stringify(catalog.profiles.find(p=>p.engine==='winget'))};
         j.results=[{...j.results[0],status:${JSON.stringify(status)},detail:{scope_verified:${verified},message:${JSON.stringify(message)}}}];
-        j.events=[];window.auditHistoryFixture=j;
+        j.events=${status === 'needs_review' ? "[{device_id:j.results[0].device_id,stage:'reconcile',created:'2026-12-05T23:42:48Z',message:'설치 상태만 재조회합니다.'}]" : '[]'};window.auditHistoryFixture=j;
       })()`);
       await click('작업 내역');
       await evaluate(`document.querySelector('button[aria-label="새로고침"]').click()`);
@@ -416,6 +445,11 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
       assert.equal(await evaluate("Boolean(document.querySelector('.history-help .primary-button'))"), !success, 'Failed and uncertain results need a visible next step');
       assert.equal(await evaluate("[...document.querySelectorAll('.result-card button')].some(b=>b.textContent==='설치 상태 다시 확인')"), ['needs_review', 'verification_failed'].includes(status), 'Offer read-only status checks for uncertain and failed verification');
       await shot('ui-safety-'+status);
+      if(status==='needs_review') {
+        assert.ok(await evaluate("document.querySelector('.blocked-install').textContent.includes('재확인했지만')"));
+        assert.equal(await evaluate("document.querySelector('.blocked-install').textContent.includes('아래 버튼으로 먼저')"),false);
+        assert.ok(await evaluate("document.querySelector('.result-card').textContent.includes('최근 재확인 요청:')"));
+      }
     }
     await evaluate(`(()=>{
       const j=structuredClone(window.auditHistoryFixture);j.id='ui-reviewed-msi';j.summary.real_success=0;
