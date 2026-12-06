@@ -1070,5 +1070,19 @@
     ],
     "deployment_verdict": "LOCAL MOCK SUPPORT FIX PACKAGED; RESET COMPLETE; USER TEST PENDING. No commit/push.",
     "evidence_directory": "runtime/mock-support-20261203 (ignored protected local evidence)"
+  },
+  "pr_merge_validation": {
+    "date_kst": "2026-12-06",
+    "tested_base": "db1e0917a87191f606043000e31840b378077170",
+    "source_sha256": "5115a96c02fefb3becf476fd391e27276fbb77ef86d8079917e2ec84a3bbaa0f",
+    "change": "minimatch development-only patch 11.0.9 -> 11.0.10; application source and frontend output unchanged",
+    "dependency_audit_vulnerabilities": 0,
+    "frontend_tests_passed": 32,
+    "lint_passed": true,
+    "build_passed": true,
+    "ui_smoke_passed": true,
+    "manager_and_setup_exe_self_check": true,
+    "canonical_and_zip_files_verified": 104,
+    "evidence_directory": "runtime/chat-refresh-20261206"
   }
 }
