@@ -11,7 +11,7 @@ const toneOf = status => OK.includes(status) ? 'ok' : BAD.includes(status) ? 'ba
 
 // Read-only classroom map on the install page: pick seats by click or drag and put them into the request.
 export default function SeatMap({ devices, saved, mock, onUse, onEdit }) {
-  const [closed, setClosed] = useState(() => localStorage.getItem('installone-seat-map-closed') === 'true');
+  const [closed, setClosed] = useState(true);
   const [picked, setPicked] = useState([]);
   const [filter, setFilter] = useState(null);
   const [dragging, setDragging] = useState(false);
@@ -23,7 +23,6 @@ export default function SeatMap({ devices, saved, mock, onUse, onEdit }) {
   if (!devices.length) return null;
   function showMap(show) {
     setClosed(!show);
-    localStorage.setItem('installone-seat-map-closed', String(!show));
   }
   if (closed) return <button className="secondary-button" onClick={() => showMap(true)}><LayoutGrid size={18}/>좌석 배치도 열기</button>;
   const seats = devices.map(d => d.seat);

@@ -150,7 +150,8 @@ def default_programs(mode='ssh'):
 
 class PackageSearch(StrictModel):
     device_id: str
-    query: str = Field(min_length=2, max_length=80)
+    query: str = Field(min_length=2, max_length=101)
+    exact: bool = False
 
 
 class ProgramRequest(StrictModel):

@@ -67,6 +67,9 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
   assert.match(await evaluate('document.body.innerText'),liveAI ? /실제 HaiGPT/ : /체험 모드/);
   if (liveAI) { await click('AI 연결 확인'); await wait(`document.querySelector('.ai-connected')`); }
   await shot('ui-light-desktop');
+  assert.equal(await evaluate("!!document.querySelector('.seat-map-panel')"), false, 'Seat map starts closed');
+  await click('좌석 배치도 열기');
+  await wait("document.querySelector('.seat-map-panel')");
   await evaluate("document.querySelector('[aria-label=\"좌석 배치도 닫기\"]').click()");
   await wait("!document.querySelector('.seat-map-panel')");
   await evaluate('location.reload()');

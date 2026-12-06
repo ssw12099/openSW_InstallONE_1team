@@ -176,7 +176,7 @@ PC01의 WinGet 1.29.380은 제품 GUID를 소문자로 반환하고 HKLM에는 �
 
 기본 제공 Git·VS Code·Eclipse·Arduino와 검토된 JDK 릴리스는 CLI로 준비 점검·설치·설치 목록 조회를 수행합니다. ID·버전·출처·설치 범위를 고정하고 자동 업그레이드·자동 재부팅을 요청하지 않습니다. `winget export --include-versions --source winget`의 JSON과 요청 범위의 레지스트리 설치 식별자·버전을 모두 확인합니다. 임시 설치 목록 파일은 조회 직후 삭제합니다. CLI 실패로 설치 종료 여부를 확정할 수 없으면 잠금을 유지합니다.
 
-Arduino 2.3.11 식별자는 [공식 설치 매니페스트](https://github.com/microsoft/winget-pkgs/blob/master/manifests/a/ArduinoSA/IDE/stable/2.3.11/ArduinoSA.IDE.stable.installer.yaml)의 NSIS `459fc68c-eb53-59f8-8957-9913bc627af3`, MSI `{D1F2C8BA-8149-43F6-8500-4CDAD83C2E51}`를 사용합니다. 다른 버전의 식별자를 추정하지 않습니다. 추가 프로그램 검색과 다른 패키지는 기존 PowerShell 모듈 경로를 사용하므로 같은 VM에서는 COM 오류가 남을 수 있습니다.
+Arduino 2.3.11 식별자는 [공식 설치 매니페스트](https://github.com/microsoft/winget-pkgs/blob/master/manifests/a/ArduinoSA/IDE/stable/2.3.11/ArduinoSA.IDE.stable.installer.yaml)의 NSIS `459fc68c-eb53-59f8-8957-9913bc627af3`, MSI `{D1F2C8BA-8149-43F6-8500-4CDAD83C2E51}`를 사용합니다. 다른 버전의 식별자를 추정하지 않습니다. 당시 추가 프로그램 검색과 다른 패키지에는 COM 경로가 남아 있었으며, 아래 새 프로그램 검색 후속 수정에서 CLI로 전환했습니다.
 
 후속 실제 VM 검증 결과는 아래 최종 검증 기록을 참고하세요. 학생 계정 검증은 별도입니다.
 
@@ -211,3 +211,13 @@ VS Code 1.148.0의 실제 설치 로그에는 성공·재부팅 불필요·로�
 종료 기록이 없는 이전 표시에는 설치 진행을 확인하고 저장·재부팅 후 재확인하도록 안내합니다. 실제 설치 중·재부팅 필요·종료 기록 없음의 이유는 화면과 AI 상담에 전달하며, 재확인 후에는 같은 ‘먼저 확인’ 안내 대신 결과와 최근 요청 시각을 표시합니다. 이미 설치됐지만 실행 준비만 부족한 결과는 잠금을 해제하고 새 요청으로 기존 설치의 실행 준비를 진행하도록 안내합니다.
 
 이번 사용자 작업은 정확히 일치하는 VS Code 설치 로그, 제품 버전, 설치 프로세스 종료를 확인하고 종료 기록을 복구했습니다. 설치 실행을 차단한 상태로 누락된 시작 메뉴·PATH만 준비한 뒤 정상 서비스 재확인으로 완료됐습니다. 기존 작업 5건은 보존하고 잠금은 0건이 됐습니다. 새 OS·학생 계정 GUI 검증과 WinGet 자체의 종료 오류 수정은 이 후속 검증에 포함하지 않습니다.
+
+### 새 프로그램 검색 후속 수정 (2026-12-06)
+
+사용자가 다섯 기본 프로그램 설치 성공을 확인한 버전은 수정 전에 `80c8788`로 커밋하고 `integration/fr01`에 푸시했습니다. 커밋에서 추출한 실행 파일의 자체 검사와 GitHub ZIP의 104개 파일 일치도 확인했습니다.
+
+동일 PC의 VLC 검색에서 `Microsoft.WinGet.Client`는 `COMException / -2147023174 (800706BA)`로 실패했고 `winget.exe search`는 성공했습니다. 검색·추가 프로그램의 준비 검사·설치·설치 목록 조회를 CLI로 통일했습니다. 기본 프로그램의 제품 코드·시작 메뉴·PATH 검증은 유지합니다. 추가 프로그램의 범위는 정확한 ID·버전의 설치 목록 확인 후 [WinGet list의 --scope 필터](https://learn.microsoft.com/en-us/windows/package-manager/winget/list)로 확인하며, 실패하거나 범위가 맞지 않으면 설치 완료로 처리하지 않습니다.
+
+검색은 공식 winget 소스에서 최대 20건을 받고, 선택한 프로그램만 정확한 ID로 다시 조회해 최대 20개 버전을 제공합니다. [WinGet 검색 출력](https://learn.microsoft.com/en-us/windows/package-manager/winget/search)은 표 형식이므로 구분선·패키지 ID·버전을 검증하며, 잘린 ID나 해석할 수 없는 응답은 추측하지 않고 거부합니다. 설치 명령은 고정 버전·범위·정확한 ID를 사용하고 강제 설치·업데이트·재부팅·해시 우회는 허용하지 않습니다.
+
+실제 PC에서 VLC, 패키지 ID, vscode, Git, 결과 없는 검색을 확인했습니다. 별도 테스트 DB에서 VLC 검색 → 버전 선택 → 등록 → 신규 설치 → 재사용이 성공했고 잘못된 사용자 범위는 거부됐습니다. 기존 다섯 프로그램과 JDK의 재조회도 성공했으며 사용자 작업 기록과 연결 설정은 보존했습니다. 좌석 배치도는 설치 화면에 들어올 때 닫힌 상태로 시작하며 열기·닫기와 좌석 선택은 유지합니다. 학생 계정의 VLC GUI·미디어 재생은 이 검증에 포함하지 않습니다.

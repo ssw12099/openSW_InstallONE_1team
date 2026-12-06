@@ -15,7 +15,7 @@ VERIFICATION_MESSAGES = {
     'version_mismatch': '요청 버전과 설치 목록에서 조회한 버전이 다릅니다. 표기 차이인지 다른 버전인지는 아직 확인되지 않았습니다.',
     'inventory_missing': '설치 요청 후 설치 목록에서 해당 패키지를 찾지 못했습니다.',
     'inventory_ambiguous': '설치 목록에 같은 패키지가 여러 개 있어 하나의 설치로 확인할 수 없습니다.',
-    'scope_unverified': '설치 목록 버전은 확인했지만 요청한 사용자 범위의 제품 코드·버전을 확인하지 못했습니다. 잘못된 범위에 설치됐다는 뜻은 아닙니다.',
+    'scope_unverified': '설치 목록 버전은 확인했지만 요청한 사용자 범위에 설치됐는지 확인하지 못했습니다. 잘못된 범위에 설치됐다는 뜻은 아닙니다.',
     'shortcut_failed': '설치는 확인했지만 시작 메뉴 바로가기를 준비하지 못했습니다. 기존 바로가기와 설치 경로를 확인하세요.',
     'launch_failed': '설치는 확인했지만 시작 메뉴·명령 실행 경로를 준비하지 못했습니다. 같은 프로그램을 다시 요청해 기존 설치의 실행 준비를 진행하세요. 계속 실패하면 바로가기·설치 위치·환경 변수 권한을 확인하세요.',
 }
@@ -51,9 +51,10 @@ class MockExecutor:
             return {'status': 'connection_failed', 'message': '체험 예시: PC가 응답하지 않아 연결하지 못했습니다.'}
         return {'status': 'mock_ready', 'message': '모의 준비 상태. 실제 연결·인증·권한·다운로드 미검증.'}
 
-    def search(self, device, query):
+    def search(self, device, query, exact=False):
         # shortcut: 체험 검색 데이터. 실제 검색은 대상 PC의 Microsoft WinGet 카탈로그를 사용한다.
-        return [dict(name=n, package_id=i, versions=[v]) for n, i, v in MOCK_PACKAGES if query.lower() in (n + ' ' + i).lower()]
+        return [dict(name=n, package_id=i, versions=[v]) for n, i, v in MOCK_PACKAGES
+                if (query == i if exact else query.lower() in (n + ' ' + i).lower())]
 
     def run(self, device, profile, emit):
         status = self.scenarios.get(device['seat'], 'mock_installed')
@@ -228,10 +229,19 @@ class SSHExecutor:
         except (ValueError, TypeError):
             return {'status': 'unknown'}
 
-    def search(self, device, query):
-        result = self.call(device, {'engine': 'winget', 'query': query, 'scope': 'remote_user'}, 'search', timeout=90)
+    def search(self, device, query, exact=False):
+        profile = {'engine': 'winget', 'package_id' if exact else 'query': query, 'scope': 'remote_user'}
+        result = self.call(device, profile, 'search', timeout=90)
         if result['status'] != 'found':
-            raise ValueError('프로그램 검색 연결을 확인하세요. PC 준비 도구와 WinGet 모듈이 필요합니다. (' + result['status'] + ')')
+            message = PACKAGE_MANAGER_MESSAGES.get(result.get('reason')) or CONNECTION_MESSAGES.get(result.get('reason')) or {
+                'package_manager_missing': '대상 PC에서 WinGet 실행 파일을 찾지 못했습니다. PC 준비 도구로 연결 준비를 다시 확인하세요.',
+                'authentication_failed': '대상 PC의 SSH 계정·인증 키를 확인하세요.',
+                'host_key_failed': '대상 PC의 SSH 호스트 키를 확인하고 연결 정보를 다시 등록하세요.',
+                'identity_mismatch': '등록한 PC와 연결된 PC의 장치 정보가 다릅니다. 연결 정보를 확인하세요.',
+                'connection_failed': '대상 PC의 주소·네트워크·SSH 서비스를 확인하세요.',
+                'configuration_error': '검색에 사용할 PC의 연결 설정을 다시 확인하세요.',
+            }.get(result['status'], '검색 결과를 확인하지 못했습니다. 대상 PC의 인터넷 연결과 WinGet 실행 상태를 확인하세요.')
+            raise ValueError('프로그램 검색을 마치지 못했습니다. ' + message)
         return result['packages']
 
     def readiness(self, device, profile):

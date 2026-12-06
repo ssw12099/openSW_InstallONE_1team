@@ -5,6 +5,11 @@ $env:LOCALAPPDATA=$Root; $env:TEMP=$Root
 $config=[pscustomobject]@{package_id='Git.Git';version='2.56.1';scope='machine';action='install';device_uuid='fixture'}
 $script:installed=$Scenario -in @('reused','wrong-version','wrong-scope','duplicate')
 $script:installs=0
+if ($Scenario.StartsWith('generic-')) {
+    $config.package_id='VideoLAN.VLC'; $config.version='3.0.24'
+    $script:installed=$Scenario -ne 'generic-new'
+    if ($Scenario -eq 'generic-user') { $config.scope='remote_user' }
+}
 $markerScenario=$Scenario.StartsWith('marker-')
 if($markerScenario) {
     $config.action=if($Scenario -eq 'marker-readiness'){'readiness'}else{'probe'}
@@ -31,7 +36,7 @@ function Get-CimInstance { param($ClassName,$ErrorAction)
         }
     }
 }
-function Import-Module { throw 'Built-in packages must not activate the COM server' }
+function Import-Module { throw 'SSH tasks must not activate the COM server' }
 function Get-ItemProperty { param($LiteralPath,$ErrorAction)
     if ($script:installed -and $Scenario -ne 'wrong-scope' -and $LiteralPath -ceq 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Git_is1') {
         [pscustomobject]@{DisplayVersion='2.56.1';InstallLocation='C:\fixture\Git'}
@@ -48,7 +53,7 @@ function winget.exe {
             if ($Scenario -in @('inventory-error','marker-inventory-error')) { $global:LASTEXITCODE=1;return }
             $packages=@()
             if ($script:installed) {
-                $packages+=@{PackageIdentifier='Git.Git';Version=$(if($Scenario -in @('wrong-version','marker-wrong-version')) {'2.50.0'} else {'2.56.1'})}
+                $packages+=@{PackageIdentifier=$config.package_id;Version=$(if($Scenario -in @('wrong-version','marker-wrong-version','generic-wrong-version')) {'2.50.0'} else {$config.version})}
                 if ($Scenario -eq 'duplicate') { $packages+=$packages[0] }
             }
             $source=if($Scenario -eq 'wrong-source') {'Other.Source'} else {'Microsoft.Winget.Source_8wekyb3d8bbwe'}
@@ -60,13 +65,23 @@ function winget.exe {
         }
         'install' {
             $script:installs++
-            foreach($pair in @(@('--id','Git.Git'),@('--version','2.56.1'),@('--source','winget'),@('--scope','machine'))) {
+            foreach($pair in @(@('--id',$config.package_id),@('--version',$config.version),@('--source','winget'),@('--scope','machine'))) {
                 if ($arguments[$arguments.IndexOf($pair[0])+1] -cne $pair[1]) { throw 'Unpinned installation' }
             }
             foreach($flag in @('--exact','--silent','--no-upgrade','--accept-package-agreements')) { if($arguments -notcontains $flag){throw 'Missing install constraint'} }
             if($Scenario -eq 'restart') { $global:LASTEXITCODE=-1978334967; return }
             if($Scenario -eq 'install-error') { $global:LASTEXITCODE=1; return }
             $script:installed=$true
+        }
+        'list' {
+            if ($Scenario -eq 'generic-wrong-version') { throw 'Scope checked before exact version' }
+            $scope=if($config.scope -eq 'machine'){'machine'}else{'user'}
+            foreach($pair in @(@('--id',$config.package_id),@('--source','winget'),@('--scope',$scope))) {
+                if ($arguments[$arguments.IndexOf($pair[0])+1] -cne $pair[1]) { throw 'Wrong installed scope filter' }
+            }
+            if ($arguments -notcontains '--exact') { throw 'Must match exact package' }
+            if ($Scenario -eq 'generic-wrong-scope') { $global:LASTEXITCODE=-1978335212 }
+            if ($Scenario -eq 'generic-scope-error') { $global:LASTEXITCODE=1 }
         }
         default { throw 'Unexpected command' }
     }

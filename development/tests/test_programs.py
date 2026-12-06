@@ -56,6 +56,17 @@ class ProgramTests(unittest.TestCase):
         body = dict(name=item['name'], package_id=item['package_id'], version=item['versions'][0], scope='machine', aliases=['깃'] if query == 'Git' else [])
         return self.post('/programs', body), body
 
+    def test_selected_program_versions_require_discovery_and_exact_identity(self):
+        device_id = self.catalog['devices'][0]['id']
+        self.post('/programs/search', dict(device_id=device_id, query='VideoLAN.VLC', exact=True), 400)
+        found = self.post('/programs/search', dict(device_id=device_id, query='VLC'))['items'][0]
+        selected = self.post('/programs/search', dict(device_id=device_id, query=found['package_id'], exact=True))['items']
+        self.assertEqual(selected, [found])
+        profile = self.post('/programs', dict(name=found['name'], package_id=found['package_id'], version=found['versions'][0], scope='machine'))
+        self.assertEqual(profile['package_id'], 'VideoLAN.VLC')
+        with patch.object(self.app.state.service.executor, 'search', return_value=[dict(found, package_id='Other.App')]):
+            self.post('/programs/search', dict(device_id=device_id, query=found['package_id'], exact=True), 400)
+
     def test_defaults_are_available_without_search_or_registration(self):
         self.assertEqual(len(self.catalog['profiles']), 5)
         for name, identifier in [('깃', 'Git.Git'), ('VS Code', 'Microsoft.VisualStudioCode'),
@@ -374,9 +385,10 @@ class WingetBoundaryTests(unittest.TestCase):
         command=self.runner.call_args.args[0][-1]
         self.assertLess(len(command),8000)
         script=gzip.decompress(base64.b64decode(self.runner.call_args.kwargs['input'])).decode()
-        self.assertIn('Install-WinGetPackage',script)
+        self.assertIn("@('install','--id'",script)
+        self.assertNotIn('Import-Module Microsoft.WinGet.Client',script)
         self.assertNotIn('python_task',script)
-        self.assertIn('-MatchOption Equals',script)
+        self.assertIn("'--exact'",script)
         self.assertNotIn('-AllowHashMismatch',script)
 
     def test_search_rejects_unstructured_or_untrusted_package_metadata(self):
@@ -386,6 +398,19 @@ class WingetBoundaryTests(unittest.TestCase):
         payload['packages'][0]['versions']=['latest']
         self.runner.return_value=subprocess.CompletedProcess([],0,json.dumps(payload),'')
         with self.assertRaises(ValueError): self.engine.search(self.device,'Git')
+
+    def test_search_reports_fixed_actionable_errors_without_remote_text(self):
+        for status, reason, expected in [('unknown', 'package_manager_timeout', 'WinGet'),
+                                         ('connection_failed', 'connection_refused', 'SSH'),
+                                         ('package_manager_missing', '', '실행 파일')]:
+            payload = dict(status=status, reason=reason, device_uuid=self.device['device_uuid'], message='remote secret')
+            self.runner.return_value = (subprocess.CompletedProcess([], 255, '', 'connect: Connection refused remote secret')
+                                        if status == 'connection_failed' else subprocess.CompletedProcess([], 0, json.dumps(payload), ''))
+            with self.assertRaises(ValueError) as error:
+                self.engine.search(self.device, 'VLC')
+            self.assertIn(expected, str(error.exception))
+            self.assertNotIn('remote secret', str(error.exception))
+            self.assertNotIn('(unknown)', str(error.exception))
 
     def test_reviewed_msi_version_requires_exact_release_identity_and_scope(self):
         jdk = default_programs()[2]['dependencies'][0]

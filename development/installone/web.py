@@ -299,7 +299,12 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None, *, 
             device = next((d for d in service().store.devices(db) if d['id'] == body.device_id), None)
         if not device:
             raise ValueError('검색에 사용할 등록 PC를 선택하세요.')
-        items = service().executor.search(device, body.query.strip())
+        query = body.query.strip()
+        if body.exact and query not in discovered:
+            raise ValueError('검색 결과에서 프로그램을 선택하세요.')
+        items = service().executor.search(device, query, exact=body.exact)
+        if body.exact and (len(items) != 1 or items[0]['package_id'] != query):
+            raise ValueError('선택한 프로그램의 버전을 확인하지 못했습니다. 다시 검색하세요.')
         for item in items:
             discovered[item['package_id']] = item
         return {'items': items, 'mode': settings.executor}
