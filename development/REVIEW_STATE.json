@@ -1,69 +1,4 @@
 {
-  "latest_validation": {
-    "handoff_date_kst": "2026-12-06",
-    "branch": "integration/fr01",
-    "base_commit": "80c8788104bb3f864493bdf1ef1c42cdd6f1984e",
-    "snapshot": "Search and collapsed-seat-map follow-up; user-tested baseline committed and pushed before changes.",
-    "source_sha256": "117e6f87b0a32a4985c6bea27e52a18933080249ff79e7f3fea147019aa29591",
-    "prepare_sha256": "201501254107d3cadf53ae17369944903aac5693dab16e71cdb5ed13aeacd15e",
-    "offline_tests_passed": 234,
-    "frontend_unit_tests_passed": 32,
-    "skipped_tests": 0,
-    "lint_passed": true,
-    "production_build_passed": true,
-    "ui_smoke_passed": true,
-    "temporary_servers_stopped": true,
-    "ui_signed_in_account_count": 0,
-    "evidence_directory": "runtime/search-followup",
-    "changes": [
-      "Start every installation screen with the seat map collapsed.",
-      "Use WinGet CLI for remote search and non-builtin installs.",
-      "Fetch exact version history on selection; validate catalog rows, pinned versions and installed scope.",
-      "Report fixed actionable search errors without exposing remote text."
-    ],
-    "real_vm": {
-      "search_queries": [
-        "VLC",
-        "VideoLAN.VLC",
-        "vscode",
-        "Git",
-        "no matching package"
-      ],
-      "search_seconds": [
-        1.65,
-        1.44,
-        1.44,
-        1.49,
-        1.51
-      ],
-      "vlc_version": "3.0.24",
-      "api_search_select_register": true,
-      "new_install": true,
-      "reuse": true,
-      "wrong_scope_rejected": true,
-      "builtin_component_probes": 6,
-      "user_records_preserved": true,
-      "test_vlc_removed": true
-    },
-    "exe": {
-      "source_sha256": "117e6f87b0a32a4985c6bea27e52a18933080249ff79e7f3fea147019aa29591",
-      "file_count": 104,
-      "archive": "InstallONE-Windows.zip",
-      "archive_sha256": "da05aff6232de96024c5e2d76a1fc23711cdbda38d379f831677e766afc06a84",
-      "manager_self_check": true,
-      "target_self_check": true,
-      "canonical_self_check": true,
-      "http_login": true,
-      "developer_tools_removed_from_path": true,
-      "script_bytes_match_source": true,
-      "contains_private_data": false
-    },
-    "not_checked": [
-      "Student-account VLC GUI and media playback.",
-      "Every third-party package and future WinGet text-output format.",
-      "No new AI provider, dependency audit, OS provisioning or full VM reset in this follow-up."
-    ]
-  },
   "historical_snapshot_note": "The remaining fields record earlier revisions. Current counts and limits are in latest_validation. Previous ignored local test artifacts were removed at user request.",
   "handoff_date_kst": "2026-11-30",
   "branch": "integration/fr01",
@@ -1084,5 +1019,100 @@
     "manager_and_setup_exe_self_check": true,
     "canonical_and_zip_files_verified": 104,
     "evidence_directory": "runtime/chat-refresh-20261206"
+  },
+  "previous_installation_validation": {
+    "handoff_date_kst": "2026-12-06",
+    "branch": "integration/fr01",
+    "base_commit": "80c8788104bb3f864493bdf1ef1c42cdd6f1984e",
+    "snapshot": "Search and collapsed-seat-map follow-up; user-tested baseline committed and pushed before changes.",
+    "source_sha256": "117e6f87b0a32a4985c6bea27e52a18933080249ff79e7f3fea147019aa29591",
+    "prepare_sha256": "201501254107d3cadf53ae17369944903aac5693dab16e71cdb5ed13aeacd15e",
+    "offline_tests_passed": 234,
+    "frontend_unit_tests_passed": 32,
+    "skipped_tests": 0,
+    "lint_passed": true,
+    "production_build_passed": true,
+    "ui_smoke_passed": true,
+    "temporary_servers_stopped": true,
+    "ui_signed_in_account_count": 0,
+    "evidence_directory": "runtime/search-followup",
+    "changes": [
+      "Start every installation screen with the seat map collapsed.",
+      "Use WinGet CLI for remote search and non-builtin installs.",
+      "Fetch exact version history on selection; validate catalog rows, pinned versions and installed scope.",
+      "Report fixed actionable search errors without exposing remote text."
+    ],
+    "real_vm": {
+      "search_queries": [
+        "VLC",
+        "VideoLAN.VLC",
+        "vscode",
+        "Git",
+        "no matching package"
+      ],
+      "search_seconds": [
+        1.65,
+        1.44,
+        1.44,
+        1.49,
+        1.51
+      ],
+      "vlc_version": "3.0.24",
+      "api_search_select_register": true,
+      "new_install": true,
+      "reuse": true,
+      "wrong_scope_rejected": true,
+      "builtin_component_probes": 6,
+      "user_records_preserved": true,
+      "test_vlc_removed": true
+    },
+    "exe": {
+      "source_sha256": "117e6f87b0a32a4985c6bea27e52a18933080249ff79e7f3fea147019aa29591",
+      "file_count": 104,
+      "archive": "InstallONE-Windows.zip",
+      "archive_sha256": "da05aff6232de96024c5e2d76a1fc23711cdbda38d379f831677e766afc06a84",
+      "manager_self_check": true,
+      "target_self_check": true,
+      "canonical_self_check": true,
+      "http_login": true,
+      "developer_tools_removed_from_path": true,
+      "script_bytes_match_source": true,
+      "contains_private_data": false
+    },
+    "not_checked": [
+      "Student-account VLC GUI and media playback.",
+      "Every third-party package and future WinGet text-output format.",
+      "No new AI provider, dependency audit, OS provisioning or full VM reset in this follow-up."
+    ]
+  },
+  "latest_validation": {
+    "handoff_date_kst": "2026-12-06",
+    "branch": "feat/chat-room-ui",
+    "base_commit": "57fccf0420e8a89b5f1773119fdbc1566492156b",
+    "source_sha256": "4d8ad967399b33266609bec693998d0356acf37e7fa2b7361e00443c307fcb9a",
+    "changes": [
+      "Chat room header, assistant/user avatars and speech bubbles.",
+      "One in-conversation waiting indicator and installation confirmation card.",
+      "Composer remains available for follow-up questions while a plan is shown.",
+      "Compact saved-job context and collapsed AI usage details."
+    ],
+    "frontend_unit_tests_passed": 32,
+    "lint_passed": true,
+    "production_build_passed": true,
+    "ui_smoke_passed": true,
+    "dependency_audit_vulnerabilities": 0,
+    "exe": {
+      "file_count": 104,
+      "manager_self_check": true,
+      "target_self_check": true,
+      "canonical_self_check": true,
+      "http_login": true,
+      "source_sha256": "4d8ad967399b33266609bec693998d0356acf37e7fa2b7361e00443c307fcb9a"
+    },
+    "evidence_directory": "runtime/chat-refresh-20261206",
+    "not_checked": [
+      "No new live AI call or real PC installation in this frontend-only change."
+    ],
+    "user_data_preserved": true
   }
 }

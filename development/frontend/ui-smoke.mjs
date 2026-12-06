@@ -67,6 +67,8 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
   assert.match(await evaluate('document.body.innerText'),liveAI ? /실제 HaiGPT/ : /체험 모드/);
   if (liveAI) { await click('AI 연결 확인'); await wait(`document.querySelector('.ai-connected')`); }
   await shot('ui-light-desktop');
+  assert.equal(await evaluate("!!document.querySelector('.chat-header .chat-avatar svg') && !!document.querySelector('.bubble.assistant .chat-avatar svg')"), true, 'Chat header and assistant have avatars');
+  assert.match(await evaluate("document.querySelector('.chat-header').textContent"), liveAI ? /AI/ : /체험/);
   assert.equal(await evaluate("!!document.querySelector('.seat-map-panel')"), false, 'Seat map starts closed');
   await click('좌석 배치도 열기');
   await wait("document.querySelector('.seat-map-panel')");
@@ -100,6 +102,9 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
   assert.equal(await evaluate(`document.querySelector('#request').value`), '한글 입력\n', 'Shift+Enter must insert a newline');
   assert.equal(await evaluate('window.keyboardRequests'), 0);
   assert.match(await evaluate(`document.querySelector('#request-hint').textContent`), /Shift\+Enter/);
+  await fill('#request', Array(12).fill('여러 줄로 작성하는 질문').join('\n'));
+  await wait("document.querySelector('#request').clientHeight>=140");
+  assert.ok(await evaluate("document.querySelector('#request').offsetHeight<=160 && document.querySelector('#request').scrollHeight>document.querySelector('#request').clientHeight"), 'Long drafts grow within a bounded, scrollable composer');
   await fill('#request','1번 Python 설치');
   await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r'});
   await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
@@ -212,25 +217,26 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
   await click('프로그램 설치'); await wait(`document.querySelector('#request')`);
   if (liveAI) {
     await fill('#request','내일 깃으로 수업한대. 준비 좀 부탁할게'); await click('보내기');
-    await wait(`document.querySelector('.bubble.assistant') && ![...document.querySelectorAll('button')].find(b=>b.textContent.includes('처리 중'))`);
+    await wait(`document.querySelector('.bubble.assistant') && !document.querySelector('.pending-answer')`);
     assert.equal(await evaluate(`Boolean(document.querySelector('.plan-box'))`),false);
     await fill('#request','여기 네 대 전부 말하는 거야'); await click('보내기');
   } else { await fill('#request','1~4번 깃 설치해 줘'); await click('보내기'); }
   await wait(`document.querySelector('.plan-box')`);
   assert.match(await evaluate(`document.querySelector('.plan-summary').innerText`),/Git/);
+  assert.ok(await evaluate("document.querySelector('.conversation').contains(document.querySelector('.plan-box')) && !document.querySelector('#request').disabled"), 'Plan stays in the conversation with the composer available');
+  assert.ok(await evaluate("!!document.querySelector('.bubble.user .chat-avatar svg')"), 'User messages have their own avatar');
   if (!liveAI) {
     await click('질문·수정하기'); await fill('#request','1~4번 깃 설치해 줘');
     assert.equal(await evaluate("Object.keys(localStorage).some(key=>key.startsWith('installone-draft:'))"), false, 'Unsent sensitive text must not be persisted');
     await evaluate('location.reload()');
     await wait("document.querySelector('.plan-box')");
-    await click('질문·수정하기');
     assert.equal(await evaluate("document.querySelector('#request').value"), '');
     await fill('#request','1~4번 깃 설치해 줘');
     await click('보내기'); await wait("document.querySelector('.plan-box')");
   }
   if (liveAI) {
     await click('질문·수정하기'); await fill('#request','학생 계정으로 쓸 수 있다는 뜻이야? 일단 설명부터 해 줘'); await click('보내기');
-    await wait(`!document.querySelector('.plan-box') && ![...document.querySelectorAll('button')].find(b=>b.textContent.includes('처리 중'))`);
+    await wait(`!document.querySelector('.plan-box') && !document.querySelector('.pending-answer')`);
     assert.equal(await evaluate(`(async()=> (await (await window.fetch('/api/conversations/'+localStorage.getItem('installone-conversation'))).json()).status)()`),'answer');
     await fill('#request','알겠어. 아까 말한 네 대에 깃 준비해줘'); await click('보내기');
     await wait(`document.querySelector('.plan-box')`);
@@ -315,7 +321,7 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
     await click('PC 연결'); await click('프로그램 설치');
     await wait("document.querySelector('.turn-feedback.pending') && document.querySelector('.pending-answer')");
     await evaluate("window.releaseFeedback()");
-    await wait("document.querySelector('#request') && document.querySelector('[aria-label=\"작업 상담 질문\"]') && ![...document.querySelectorAll('button')].some(b=>b.textContent.includes('처리 중'))");
+    await wait("document.querySelector('#request') && document.querySelector('[aria-label=\"작업 상담 질문\"]') && !document.querySelector('.pending-answer')");
     await wait("[...document.querySelectorAll('.conversation .bubble.assistant p')].at(-1)?.textContent.includes('체험 기록 기준의 안내')");
     await wait("document.activeElement===document.querySelector('.bubble.new-answer')");
     assert.equal(await evaluate("[...document.querySelectorAll('button')].some(b=>b.textContent.includes('답변 보기'))"),false);
@@ -333,11 +339,12 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
     await evaluate("document.querySelector('.turn-feedback').scrollIntoView({block:'center'})");
     await shot('ui-chat-pending');
     await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+    await wait("(()=>{const box=document.querySelector('.conversation').getBoundingClientRect(),reply=document.querySelector('.pending-answer').getBoundingClientRect();return reply.top>=box.top && reply.bottom<=box.bottom;})()");
     assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true,'Pending feedback mobile overflow');
     await shot('ui-chat-pending-mobile');
     await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1050,deviceScaleFactor:1,mobile:false});
     await evaluate("window.releaseFeedback()");
-    await wait("document.querySelector('.conversation')?.textContent.includes('다른 조교가 참고할 FAQ 초안') && ![...document.querySelectorAll('button')].some(b=>b.textContent.includes('처리 중'))");
+    await wait("document.querySelector('.conversation')?.textContent.includes('다른 조교가 참고할 FAQ 초안') && !document.querySelector('.pending-answer')");
     assert.equal(await evaluate("document.querySelector('.pending-answer')===null && !!document.querySelector('.bubble.new-answer')"),true);
     await wait("document.activeElement===document.querySelector('.bubble.new-answer')");
     assert.equal(await evaluate("(()=>{const box=document.querySelector('.conversation'),reply=box.lastElementChild;return Math.abs(reply.getBoundingClientRect().top-box.getBoundingClientRect().top)<3;})()"),true,'Long answer must open at its start');
@@ -370,7 +377,7 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
   if (catalog.server.executor === 'mock') {
     await click('직접 질문하기'); await wait(`document.querySelector('.job-context')`);
     await fill('#request','이제 학생들이 바로 쓸 수 있어? 새로 설치하라는 뜻은 아니야'); await click('보내기');
-    await wait(`document.querySelector('.bubble.assistant') && ![...document.querySelectorAll('button')].find(b=>b.textContent.includes('처리 중'))`);
+    await wait(`document.querySelector('.bubble.assistant') && !document.querySelector('.pending-answer')`);
     const reply=await evaluate(`(async()=> (await (await window.fetch('/api/conversations/'+localStorage.getItem('installone-conversation'))).json()))()`);
     assert.equal(reply.status,liveAI ? 'answer' : 'clarify'); assert.ok(reply.job_id); assert.equal(reply.plan_id,undefined);
     if (liveAI) assert.match(reply.question,/모의|체험/);
