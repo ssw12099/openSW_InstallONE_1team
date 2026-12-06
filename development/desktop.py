@@ -76,6 +76,7 @@ def load_config():
 class Desktop:
     def __init__(self, root):
         self.root, self.server, self.thread = root, None, None
+        root.iconbitmap(default=str(ASSETS / 'assets/installone.ico'))
         self.messages = queue.Queue()
         self.url, self.opened, self.closing = '', False, False
         config = load_config()
@@ -407,6 +408,7 @@ if __name__ == '__main__':
             assert 'InstallONE-PC-Setup.exe' in archive.namelist()
         root = tk.Tk()
         root.withdraw()
+        root.iconbitmap(default=str(ASSETS / 'assets/installone.ico'))
         root.destroy()
         with tempfile.TemporaryDirectory(prefix='self-check-', dir=private_directory(ROOT / 'runtime')) as temporary:
             server, url = build_server(Path(temporary) / 'check.sqlite3', port=0)
