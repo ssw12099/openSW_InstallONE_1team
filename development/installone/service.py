@@ -6,7 +6,7 @@ import json
 import re
 from .ai import AIError, Interpreter, reject_secrets
 from .models import AIResult, launch_info
-from .executors import SSHExecutor, VERIFICATION_MESSAGES
+from .executors import SSHExecutor, VERIFICATION_MESSAGES, CONNECTION_MESSAGES, PACKAGE_MANAGER_MESSAGES, REVIEW_MESSAGES
 from .settings import digest
 from .storage import Conflict, dump, now, uid
 
@@ -63,7 +63,7 @@ class Service:
             for key in ('version', 'expected_version'):
                 if isinstance(component.get(key), str) and re.fullmatch(r'[0-9][0-9A-Za-z._+-]{0,63}', component[key]):
                     component_evidence[key] = component[key]
-            if isinstance(component.get('reason'), str) and component['reason'] in JOB_STATES | VERIFICATION_MESSAGES.keys():
+            if isinstance(component.get('reason'), str) and component['reason'] in JOB_STATES | VERIFICATION_MESSAGES.keys() | CONNECTION_MESSAGES.keys() | PACKAGE_MANAGER_MESSAGES.keys() | REVIEW_MESSAGES.keys():
                 component_evidence['reason'] = component['reason']
             if type(component.get('scope_verified')) is bool:
                 component_evidence['scope_verified'] = component['scope_verified']
@@ -75,7 +75,7 @@ class Service:
         if components:
             evidence['components'] = components
         return dict(seat=item['seat'], status=item['status'] if item['status'] in JOB_STATES else 'unknown',
-            reason=reason if isinstance(reason, str) and reason in JOB_STATES | VERIFICATION_MESSAGES.keys() else '',
+            reason=reason if isinstance(reason, str) and reason in JOB_STATES | VERIFICATION_MESSAGES.keys() | CONNECTION_MESSAGES.keys() | PACKAGE_MANAGER_MESSAGES.keys() | REVIEW_MESSAGES.keys() else '',
             stage=timeline[-1]['stage'] if timeline else '', evidence=evidence, timeline=timeline,
             recorded_at=events[0]['created'] if events else None,
             locked=bool(db.execute('SELECT 1 FROM locks WHERE device_id=?', (item['device_id'],)).fetchone()))
@@ -217,8 +217,8 @@ class Service:
                         response.update(status='clarify', question=result.question or '어느 좌석에 어떤 프로그램을 설치할까요?')
                     elif catalog_digest != digest(current):
                         response.update(status='clarify', question='해석 중 등록 정보가 바뀌었습니다. 다시 요청해 주세요.')
-                    elif job and any(r['seat'] in seats and r['locked'] for r in job['results']):
-                        response.update(status='answer', question='요청한 PC에 진행 중이거나 확인이 필요한 작업이 있습니다. 재설치 전에 설치 상태를 먼저 확인해 주세요.')
+                    elif blocked := self.blocking_message(db, lab, seats):
+                        response.update(status='answer', question=blocked)
                     else:
                         plan_id = uid()
                         snapshot = self.snapshot(db, lab, sorted(set(seats)), profile['id'])
@@ -278,6 +278,17 @@ class Service:
             db.execute("UPDATE plans SET state='confirmed' WHERE id=?", (ref.plan_id,))
         return {'status': 'confirmed', 'plan_id': ref.plan_id, 'version': ref.version}
 
+    @staticmethod
+    def blocking_message(db, lab, seats):
+        rows = db.execute('''SELECT devices.seat,json_extract(plans.snapshot,'$.profile.name') AS name
+            FROM locks JOIN devices ON devices.id=locks.device_id JOIN jobs ON jobs.id=locks.job_id
+            JOIN plans ON plans.id=jobs.plan_id
+            WHERE devices.lab_id=? AND devices.seat IN (SELECT value FROM json_each(?)) ORDER BY devices.seat''',
+            (lab, dump(seats))).fetchall()
+        if rows:
+            targets = ', '.join(f"{row['seat']}번 PC ({row['name']})" for row in rows[:10])
+            return f'{targets}의 이전 작업이 진행 중이거나 완료 여부를 확인하지 못했습니다. 다른 프로그램도 아직 설치할 수 없어요. 작업 내역에서 해당 작업을 열고, 확인 필요 상태라면 ‘설치 상태 다시 확인’을 눌러 주세요.'
+
     def execute(self, ref):
         with self.store.connect(write=True) as db:
             old = db.execute('SELECT jobs.id,plans.version FROM jobs JOIN plans ON plans.id=jobs.plan_id WHERE plan_id=?', (ref.plan_id,)).fetchone()
@@ -290,9 +301,9 @@ class Service:
                 raise Conflict('먼저 서버에 저장된 계획을 확인하세요.')
             if self.settings.executor == 'ssh' and snapshot['profile'].get('catalog_mode') == 'mock':
                 raise Conflict('체험용 프로그램입니다. 실제 검색 결과로 다시 등록하세요.')
+            if blocked := self.blocking_message(db, snapshot['lab_id'], [d['seat'] for d in snapshot['devices']]):
+                raise Conflict(blocked)
             for device in snapshot['devices']:
-                if db.execute('SELECT 1 FROM locks WHERE device_id=?', (device['id'],)).fetchone():
-                    raise Conflict('대상 PC에 진행 중이거나 확인 필요한 작업이 있습니다.')
                 if self.settings.executor == 'ssh' and not device['approved_test_vm']:
                     raise Conflict('관리자가 승인한 테스트 VM만 실행할 수 있습니다.')
             job = uid()
@@ -334,6 +345,14 @@ class Service:
         except Exception:
             result = {'status': 'needs_review', 'message': '작업 처리 중 오류. 실제 상태 확인 전 재실행 금지.'}
         with self.store.connect(write=True) as db:
+            # Older records preserve the initial timeout reason only in their event message.
+            if review and result['status'] == 'needs_review' and result.get('reason') in ({'unknown', 'connection_failed', 'authentication_failed', 'host_key_failed', 'configuration_error'} | CONNECTION_MESSAGES.keys()):
+                events = db.execute('SELECT stage,message FROM events WHERE job_id=? AND device_id=? ORDER BY id', (job, device['id'])).fetchall()
+                stages = {e['stage'] for e in events}
+                initial = next((e['message'] for e in events if e['stage'] == 'needs_review'), None)
+                if 'connection' in stages and 'install' not in stages and initial == CONNECTION_MESSAGES['response_timeout']:
+                    result = {**result, 'status': 'connection_failed',
+                              'message': '이전 작업은 설치 명령을 보내기 전 점검에서 중단됐습니다. 설치를 실행하지 않은 기록을 확인해 새 설치 제한을 해제했습니다. PC 연결 상태는 별도로 확인해 주세요.'}
             status = result['status']
             db.execute('UPDATE results SET status=?,detail=? WHERE job_id=? AND device_id=?', (status, dump(result), job, device['id']))
             self.store.event(db, job, device['id'], status, result.get('message', status))

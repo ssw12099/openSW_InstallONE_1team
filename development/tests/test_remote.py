@@ -4,12 +4,13 @@ import gzip
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 import uuid
-from installone.executors import SSHExecutor
+from installone.executors import SSHExecutor, REVIEW_MESSAGES
 from installone.models import Device, profile_data
 from installone.settings import Settings
 
@@ -34,17 +35,19 @@ class RemoteTests(unittest.TestCase):
         result.update(changes)
         return result
 
-    def test_ssh_devnull_host_check_and_compressed_payload(self):
+    def test_ssh_host_check_and_compressed_stdin_payload(self):
         self.runner.return_value = subprocess.CompletedProcess([], 0, json.dumps(self.payload()), '')
         result = self.executor.call(self.device, self.profile, 'probe')
         self.assertEqual(result['status'], 'verified')
         args, kwargs = self.runner.call_args
-        self.assertEqual(kwargs['stdin'], subprocess.DEVNULL)
+        self.assertNotIn('stdin', kwargs)
         self.assertIn('StrictHostKeyChecking=yes', args[0])
         command = args[0][-1]
         self.assertLess(len(command), 8000)
         wrapper = command.split('-Command "', 1)[1][:-1]
-        compressed = re.search(r"FromBase64String\('([^']+)'\)", wrapper)[1]
+        self.assertIn('[Console]::In.ReadLine()', wrapper)
+        compressed = kwargs['input']
+        self.assertTrue(compressed.endswith('\n'))
         script = gzip.decompress(base64.b64decode(compressed)).decode()
         config64 = re.search(r"FromBase64String\('([^']+)'\)", script)[1]
         config = json.loads(base64.b64decode(config64))
@@ -53,11 +56,56 @@ class RemoteTests(unittest.TestCase):
         self.assertIn('Global\\InstallONE.Python', script)
         self.assertIn('install-python.active.json', script)
 
+    @unittest.skipUnless(shutil.which('powershell'), 'Windows PowerShell is required')
+    def test_script_transport_runs_before_stdin_is_closed(self):
+        self.runner.return_value = subprocess.CompletedProcess([], 0, json.dumps(self.payload()), '')
+        self.executor.call(self.device, self.profile, 'probe')
+        command = self.runner.call_args.args[0][-1]
+        wrapper = command.split('-Command "', 1)[1][:-1]
+        payload = base64.b64encode(gzip.compress(b"[Console]::Out.WriteLine('frame-complete')")).decode() + '\n'
+        with subprocess.Popen(['powershell', '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', wrapper],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)) as process:
+            try:
+                process.stdin.write(payload)
+                process.stdin.flush()
+                process.wait(timeout=5)
+                self.assertEqual(process.returncode, 0, process.stderr.read())
+                self.assertEqual(process.stdout.read().strip(), 'frame-complete')
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                process.stdin.close()
+
+    def test_winget_timeout_identifies_package_checks_only_after_transport(self):
+        profile = dict(engine='winget', package_id='Git.Git', version='2.56.1', scope='machine')
+        for action, stderr, expected in [('readiness', b'INSTALLONE_WINGET_CHECK\r\n', 'package_manager_timeout'),
+                                         ('probe', 'INSTALLONE_WINGET_CHECK\n', 'package_manager_timeout'),
+                                         ('readiness', b'', 'response_timeout'),
+                                         ('install', b'INSTALLONE_WINGET_CHECK\n', 'response_timeout')]:
+            with self.subTest(action=action, stderr=stderr):
+                self.runner.side_effect = subprocess.TimeoutExpired('ssh',45,stderr=stderr)
+                self.assertEqual(self.executor.call(self.device,profile,action)['reason'], expected)
+
     def test_response_requires_uuid_version_example_pip_scope(self):
         for changes in ({'device_uuid': str(uuid.uuid4())}, {'version': '3.12.10'}, {'example': '0'},
                         {'pip': ''}, {'scope': 'remote_user'}, {'student_verified': True}):
             self.runner.return_value = subprocess.CompletedProcess([], 0, json.dumps(self.payload(**changes)), '')
             self.assertNotEqual(self.executor.call(self.device, self.profile, 'probe')['status'], 'verified')
+
+    def test_recheck_preserves_actionable_busy_reason_and_rejects_remote_message(self):
+        for reason, message in REVIEW_MESSAGES.items():
+            with self.subTest(reason=reason):
+                self.runner.return_value = subprocess.CompletedProcess([], 0, json.dumps(
+                    self.payload(status='busy', reason=reason, message='untrusted remote text')), '')
+                result = self.executor.reconcile(self.device, self.profile, self.emit)
+                self.assertEqual(result['status'], 'needs_review')
+                self.assertEqual(result['reason'], reason)
+                self.assertIn(message, result['message'])
+                self.assertNotIn('untrusted', result['message'])
+        self.runner.return_value = subprocess.CompletedProcess([], 0, json.dumps(
+            self.payload(status='busy', reason='arbitrary remote text')), '')
+        self.assertNotIn('reason', self.executor.call(self.device, self.profile, 'probe'))
 
     def test_menu_and_path_are_required_for_install_success_but_probe_can_report_repair(self):
         for value in (False, None, 'true', 1):
@@ -163,8 +211,26 @@ class RemoteTests(unittest.TestCase):
 
     def test_unknown_preflight_never_installs(self):
         self.executor.call = Mock(side_effect=[{'status':'ready'}, {'status':'unknown'}])
-        self.assertEqual(self.executor.run(self.device, self.profile, self.emit)['status'], 'needs_review')
+        self.assertEqual(self.executor.run(self.device, self.profile, self.emit)['status'], 'connection_failed')
         self.assertEqual(self.executor.call.call_count, 2)
+
+    def test_preinstall_timeout_releases_local_work_but_remote_busy_stays_blocked(self):
+        for stage in ('readiness', 'probe'):
+            for status, reason in [('unknown', 'response_timeout'), ('busy', 'busy')]:
+                with self.subTest(stage=stage, status=status):
+                    replies = ([{'status': 'ready'}] if stage == 'probe' else []) + [{'status': status, 'reason': reason}]
+                    self.executor.call = Mock(side_effect=replies)
+                    result = self.executor.run(self.device, self.profile, self.emit)
+                    self.assertEqual(result['status'], 'needs_review' if status == 'busy' else 'connection_failed')
+                    self.assertEqual(result['reason'], reason)
+                    self.assertNotIn('install', [c.args[2] for c in self.executor.call.call_args_list])
+                    self.assertIn('설치 명령은 보내지 않았습니다', result['message'])
+
+    def test_requery_keeps_timeout_reason_and_install_uncertainty(self):
+        self.executor.call = Mock(return_value={'status': 'unknown', 'reason': 'response_timeout'})
+        result = self.executor.reconcile(self.device, self.profile, self.emit)
+        self.assertEqual(result['status'], 'needs_review')
+        self.assertEqual(result['reason'], 'response_timeout')
 
     def test_install_response_loss_rechecks_without_reinstall(self):
         self.executor.call = Mock(side_effect=[{'status':'ready'}, {'status':'missing'}, {'status':'unknown'}, {'status':'busy'}])

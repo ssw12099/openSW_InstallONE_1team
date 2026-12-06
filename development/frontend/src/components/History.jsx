@@ -88,10 +88,14 @@ export default function History({ archived, conversations, onResume, jobs, detai
       </div>
       {job.results.map(result => {
         const events = job.events.filter(e => e.device_id === result.device_id);
+        const recheck = events.findLast(e => e.stage === 'reconcile');
         const complete = ['installed', 'reused', 'verified_after_review'].includes(result.status);
-        return <article className="result-card" key={result.device_id}><div className="panel-heading"><Monitor size={22}/><h3>{result.seat}번 PC</h3><span className={`status ${result.status}`}>{label(result.status)}</span></div>
+        return <article className="result-card" key={result.device_id}><div className="panel-heading"><Monitor size={22}/><h3>{result.seat}번 PC</h3><span className={`status ${result.status}`}>{result.status === 'connection_failed' && ['package_manager_error', 'package_manager_timeout'].includes(result.detail.reason) ? '프로그램 준비 실패' : label(result.status)}</span></div>
         <p>{resultSummary(result, events.at(-1)?.stage)}</p>
-        {['needs_review', 'verification_failed'].includes(result.status) && <button className="secondary-button" disabled={busy} onClick={() => run(async () => { await api(`/jobs/${job.id}/devices/${result.device_id}/reconcile`, {}); await refresh(); })}>설치 상태 다시 확인</button>}
+        {result.status === 'needs_review' && <p className="blocked-install">{recheck ? '재확인했지만 아직 설치 완료 여부를 확정하지 못했어요. 아래 확인 결과에 따라 조치한 뒤 다시 확인해 주세요.' : '완료 여부를 확인하기 전까지 이 PC에는 다른 프로그램도 설치할 수 없어요. 아래 버튼으로 먼저 확인해 주세요.'}</p>}
+        {recheck && <p className="muted">최근 재확인 요청: {date(recheck.created)}</p>}
+        {['needs_review', 'connection_failed', 'verification_failed'].includes(result.status) && result.detail.message && <p>{result.detail.message}</p>}
+        {['needs_review', 'verification_failed'].includes(result.status) && <button className={result.status === 'needs_review' ? 'primary-button' : 'secondary-button'} disabled={busy} onClick={() => run(async () => { await api(`/jobs/${job.id}/devices/${result.device_id}/reconcile`, {}); await refresh(); })}>설치 상태 다시 확인</button>}
         {complete && job.mode === 'ssh' && job.launch && result.detail.launch_ready === true && <p className="muted">대상 PC의 시작 메뉴에서 <strong>{job.launch.menu[0]}</strong>를 검색해 열어 주세요.</p>}
         <details><summary>자세한 결과</summary>
         {result.detail.message && <p>{result.detail.message}</p>}

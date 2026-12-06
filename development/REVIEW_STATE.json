@@ -1,118 +1,68 @@
 {
   "latest_validation": {
-    "handoff_date_kst": "2026-12-03",
+    "handoff_date_kst": "2026-12-06",
     "branch": "integration/fr01",
-    "base_commit": "a71fe29857080cb764071693b1ef133f1298b2af",
-    "snapshot": "Pre-commit local validation; pushed commit and merge validation are recorded in the GitHub PR checks.",
-    "publication_requested": true,
-    "source_sha256": "4588c643de5a5de127c188243497753271d802b2198eb728145b529b4bbdaf9b",
-    "prepare_sha256": "8c3874bbc900c48f454aaf3a254830f43c030564483606ba26ae9f9c817c8aa5",
-    "changes": [
-      "First connection check after registration; fixed SSH firewall service filter and elapsed preparation guidance.",
-      "All five built-in programs get Start menu and PATH registration; Python defaults to all users. Success requires verified launch registration.",
-      "Plain status cards; four different demo outcomes; question-specific guidance and FAQ use recheck and compatible subsequent results.",
-      "Updated stale regression fixtures and UI expectations; bounded cleanup for the isolated UI server.",
-      "Align AI/manual button names with failed-job screens; wait for every demo PC to finish before asserting outcomes and print isolated browser failures in CI logs."
-    ],
-    "execution_tests_run": true,
-    "offline_tests_passed": 223,
-    "frontend_unit_tests_passed": 26,
+    "base_commit": "80c8788104bb3f864493bdf1ef1c42cdd6f1984e",
+    "snapshot": "Search and collapsed-seat-map follow-up; user-tested baseline committed and pushed before changes.",
+    "source_sha256": "117e6f87b0a32a4985c6bea27e52a18933080249ff79e7f3fea147019aa29591",
+    "prepare_sha256": "201501254107d3cadf53ae17369944903aac5693dab16e71cdb5ed13aeacd15e",
+    "offline_tests_passed": 234,
+    "frontend_unit_tests_passed": 32,
     "skipped_tests": 0,
     "lint_passed": true,
     "production_build_passed": true,
-    "pip_check_passed": true,
     "ui_smoke_passed": true,
-    "ui_evidence_directory": "runtime/ui-run-gd9a2i71",
-    "ui_signed_in_account_count": 0,
     "temporary_servers_stopped": true,
-    "checked_behaviors": [
-      "First preparation and rollback with injected OS failures; real Windows ACL ownership and trusted-path rejection.",
-      "Launch path/shortcut collisions, existing installs, scope verification, SSH timeouts and uncertain installation recovery.",
-      "Four support purposes, completed rechecks, five FAQ sections, no new installation from support questions.",
-      "Duplicate request protection, login/logout, XSS escaping, archived history and screen widths 320-1440px."
+    "ui_signed_in_account_count": 0,
+    "evidence_directory": "runtime/search-followup",
+    "changes": [
+      "Start every installation screen with the seat map collapsed.",
+      "Use WinGet CLI for remote search and non-builtin installs.",
+      "Fetch exact version history on selection; validate catalog rows, pinned versions and installed scope.",
+      "Report fixed actionable search errors without exposing remote text."
     ],
-    "python_packages_audited": 25,
-    "python_dependency_vulnerabilities": 0,
-    "npm_dependency_vulnerabilities": 0,
-    "dependency_scan_note": "OSV querybatch for installed Python versions; npm audit. No known findings at validation time.",
+    "real_vm": {
+      "search_queries": [
+        "VLC",
+        "VideoLAN.VLC",
+        "vscode",
+        "Git",
+        "no matching package"
+      ],
+      "search_seconds": [
+        1.65,
+        1.44,
+        1.44,
+        1.49,
+        1.51
+      ],
+      "vlc_version": "3.0.24",
+      "api_search_select_register": true,
+      "new_install": true,
+      "reuse": true,
+      "wrong_scope_rejected": true,
+      "builtin_component_probes": 6,
+      "user_records_preserved": true,
+      "test_vlc_removed": true
+    },
     "exe": {
-      "source_sha256": "4588c643de5a5de127c188243497753271d802b2198eb728145b529b4bbdaf9b",
-      "prepare_sha256": "8c3874bbc900c48f454aaf3a254830f43c030564483606ba26ae9f9c817c8aa5",
+      "source_sha256": "117e6f87b0a32a4985c6bea27e52a18933080249ff79e7f3fea147019aa29591",
       "file_count": 104,
-      "archive": "InstallONE-Windows-4588c643de5a.zip",
-      "archive_sha256": "afdc91ea403e05538c5e4bf3d28efd0dc321f347dd90983ec2af50364708a586",
-      "script_bytes_match_source": true,
+      "archive": "InstallONE-Windows.zip",
+      "archive_sha256": "da05aff6232de96024c5e2d76a1fc23711cdbda38d379f831677e766afc06a84",
       "manager_self_check": true,
       "target_self_check": true,
+      "canonical_self_check": true,
       "http_login": true,
       "developer_tools_removed_from_path": true,
+      "script_bytes_match_source": true,
       "contains_private_data": false
     },
-    "reset": {
-      "controller_runtime_backed_up_and_removed": true,
-      "env_hash_unchanged": true,
-      "vm_count": 4,
-      "vms": [
-        {
-          "name": "InstallONE-PC03",
-          "state": "Off",
-          "baseline": "처음준비-SSH없음-WinGet모듈없음-20261203"
-        },
-        {
-          "name": "InstallONE-PC01",
-          "state": "Off",
-          "baseline": "처음준비-SSH없음-WinGet모듈없음-20261203"
-        },
-        {
-          "name": "InstallONE-PC02",
-          "state": "Off",
-          "baseline": "처음준비-SSH없음-WinGet모듈없음-20261203"
-        },
-        {
-          "name": "InstallONE-PC04",
-          "state": "Off",
-          "baseline": "처음준비-SSH없음-WinGet모듈없음-20261203"
-        }
-      ],
-      "application_or_vm_started_after_reset": false
-    },
-    "current_live_ai_verified": false,
-    "current_real_vm_install_verified": false,
-    "ci_executed_for_this_revision": false,
-    "prior_user_observation": "User reported successful fresh setup/registration and Python installation/search on the four VMs before this validation. Not a new agent-run real installation test.",
-    "not_verified": [
-      "Fresh actual classroom setup/install for all five programs, student-account GUI use and school policy behavior.",
-      "Paid HaiGPT responses and general-purpose language understanding; mock support is a fixed offline demonstration.",
-      "Power loss during Windows changes, prolonged load and every possible obfuscated secret."
-    ],
-    "deployment_verdict": "Local checks passed; proceed with requested integration push and PR checks before merging main/test. No GitHub Release.",
-    "evidence_directory": "runtime/validation-publish-20261203 (ignored protected local evidence)",
-    "secret_scan": {
-      "files": 209,
-      "findings": [],
-      "test_fixture_matches": [
-        {
-          "file": "development/tests/test_ai_security.py",
-          "line": 36,
-          "pattern": "private_key"
-        }
-      ],
-      "configured_key_matches": 0,
-      "scope": "Tracked/candidate files; exact configured API key plus private-key/GitHub/AWS/API token patterns; binary payloads checked for exact key and bundle allowlist."
-    },
-    "followup_validation": {
-      "backend_tests_passed": 223,
-      "ui_smoke_passed": true,
-      "lint_passed": true,
-      "exe_self_checks_passed": true,
-      "initial_ci_attempt": "Five of six matrix jobs passed; test PR Python 3.14 UI failed without stderr in CI output. Original assertion unavailable. Added bounded enabled-button wait and stderr diagnostics; final revision must pass fresh CI.",
-      "ci_failure_cause": "The UI test treated two successful PCs as completion of all four. CI observed seat 4 still queued when it asserted verification_failed. The app had not finished yet.",
-      "fix": "Wait for 4/4 processed, then assert two successes and the exact four distinct outcomes.",
-      "delayed_fourth_pc_regression_passed": true,
-      "delayed_fourth_pc_seconds": 3,
-      "delayed_ui_evidence_directory": "runtime/ui-run-j5nx3ki5",
-      "application_or_exe_changed_for_this_fix": false
-    }
+    "not_checked": [
+      "Student-account VLC GUI and media playback.",
+      "Every third-party package and future WinGet text-output format.",
+      "No new AI provider, dependency audit, OS provisioning or full VM reset in this follow-up."
+    ]
   },
   "historical_snapshot_note": "The remaining fields record earlier revisions. Current counts and limits are in latest_validation. Previous ignored local test artifacts were removed at user request.",
   "handoff_date_kst": "2026-11-30",
@@ -1120,5 +1070,19 @@
     ],
     "deployment_verdict": "LOCAL MOCK SUPPORT FIX PACKAGED; RESET COMPLETE; USER TEST PENDING. No commit/push.",
     "evidence_directory": "runtime/mock-support-20261203 (ignored protected local evidence)"
+  },
+  "pr_merge_validation": {
+    "date_kst": "2026-12-06",
+    "tested_base": "db1e0917a87191f606043000e31840b378077170",
+    "source_sha256": "5115a96c02fefb3becf476fd391e27276fbb77ef86d8079917e2ec84a3bbaa0f",
+    "change": "minimatch development-only patch 11.0.9 -> 11.0.10; application source and frontend output unchanged",
+    "dependency_audit_vulnerabilities": 0,
+    "frontend_tests_passed": 32,
+    "lint_passed": true,
+    "build_passed": true,
+    "ui_smoke_passed": true,
+    "manager_and_setup_exe_self_check": true,
+    "canonical_and_zip_files_verified": 104,
+    "evidence_directory": "runtime/chat-refresh-20261206"
   }
 }

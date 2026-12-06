@@ -13,6 +13,80 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(shutil.which('powershell'), 'Windows PowerShell is required for script checks')
 class ScriptTests(unittest.TestCase):
+    def test_winget_cli_search_parses_localized_names_and_fails_closed(self):
+        quote = lambda value: "'" + str(value).replace("'", "''") + "'"
+        code = "& ([scriptblock]::Create([IO.File]::ReadAllText(" + quote(ROOT/'tests/winget_search_fixture.ps1') + ", [Text.Encoding]::UTF8))) -TaskPath " + quote(ROOT/'scripts/winget_task.ps1')
+        self.assertIn('search scenarios passed: 11', self.powershell(code))
+
+    def test_cli_scope_requires_builtin_identity_version_and_requested_hive(self):
+        path = str(ROOT/'scripts/winget_task.ps1').replace("'", "''")
+        output = self.powershell(r'''
+$ErrorActionPreference='Stop'; $tokens=$null; $errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('__PATH__'),[ref]$tokens,[ref]$errors)
+$fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Test-InstalledScope'},$true)
+. ([scriptblock]::Create($fn.Extent.Text))
+function Get-ItemProperty { param($LiteralPath,$ErrorAction)
+    if ($LiteralPath -ceq $script:path) { $script:entry }
+}
+foreach($case in @(@('Microsoft.VisualStudioCode','1.148.0','{EA457B21-F73E-494C-ACAB-524FDE069978}_is1'),
+    @('ArduinoSA.IDE.stable','2.3.11','459fc68c-eb53-59f8-8957-9913bc627af3'),
+    @('EclipseFoundation.Eclipse.Java','2026-09','EclipseFoundation.Eclipse.Java_Microsoft.Winget.Source_8wekyb3d8bbwe'))) {
+    $config=[pscustomobject]@{package_id=$case[0];version=$case[1];scope='machine'}
+    $script:path='Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\'+$case[2]
+    $script:entry=[pscustomobject]@{DisplayVersion=$case[1];WinGetPackageIdentifier=$case[0];WinGetSourceIdentifier='Microsoft.Winget.Source_8wekyb3d8bbwe';WinGetInstallerType='portable'}
+    if (-not (Test-InstalledScope $null)) { throw 'Built-in scope evidence rejected' }
+    $config.scope='remote_user'
+    if (Test-InstalledScope $null) { throw 'Wrong scope accepted' }
+    $config.scope='machine'; $script:entry.DisplayVersion='0.0.0'
+    if (Test-InstalledScope $null) { throw 'Wrong version accepted' }
+}
+'CLI scope checks passed'
+'''.replace('__PATH__', path))
+        self.assertIn('CLI scope checks passed', output)
+
+    def test_winget_cli_preserves_inventory_scope_install_and_restart_boundaries(self):
+        for scenario, status, installs, marker in (
+                ('new', 'installed', 1, False), ('reused', 'reused', 0, False),
+                ('empty-sources', 'installed', 1, False), ('missing-sources', 'unknown', 0, False),
+                ('malformed-packages', 'unknown', 0, False),
+                ('generic-new', 'installed', 1, False), ('generic-reused', 'reused', 0, False),
+                ('generic-user', 'reused', 0, False), ('generic-wrong-version', 'invalid', 0, False),
+                ('generic-wrong-scope', 'reused', 0, False), ('generic-scope-error', 'reused', 0, False),
+                ('marker-completed', 'verified', 0, False), ('marker-missing', 'missing', 0, False),
+                ('marker-after-reboot', 'verified', 0, False), ('marker-reboot-finished', 'verified', 0, False),
+                ('marker-legacy', 'busy', 0, True), ('marker-reboot', 'busy', 0, True),
+                ('marker-owner', 'busy', 0, True), ('marker-child', 'busy', 0, True),
+                ('marker-installer', 'busy', 0, True), ('marker-process-error', 'busy', 0, True),
+                ('marker-other-package', 'busy', 0, True), ('marker-readiness', 'busy', 0, True),
+                ('marker-inventory-error', 'unknown', 0, True),
+                ('marker-invalid-receipt', 'busy', 0, True), ('marker-wrong-version', 'invalid', 0, False),
+                ('marker-extracted', 'busy', 0, True), ('marker-unrelated', 'verified', 0, False),
+                ('wrong-version', 'invalid', 0, False), ('wrong-scope', 'reused', 0, False),
+                ('duplicate', 'invalid', 0, False), ('wrong-source', 'unknown', 0, False),
+                ('inventory-error', 'unknown', 0, False), ('install-error', 'unknown', 1, True),
+                ('restart', 'reboot_required', 1, True)):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as root:
+                quote = lambda value: "'" + str(value).replace("'", "''") + "'"
+                code = "& ([scriptblock]::Create([IO.File]::ReadAllText(" + quote(ROOT/'tests/winget_cli_fixture.ps1') + "))) -TaskPath " + quote(ROOT/'scripts/winget_task.ps1') + " -Root " + quote(root) + " -Scenario " + quote(scenario)
+                result = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-EncodedCommand',
+                    base64.b64encode(code.encode('utf-16le')).decode()], capture_output=True, timeout=15,
+                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+                payload, effects = map(json.loads, result.stdout.decode('utf-8').splitlines())
+                self.assertEqual(payload['status'], status)
+                self.assertEqual(effects, dict(installs=installs, marker=marker, inventoryFiles=0))
+                if status in ('installed', 'reused'):
+                    self.assertIs(payload['scope_verified'], scenario not in ('wrong-scope', 'generic-wrong-scope', 'generic-scope-error'))
+                if status == 'busy':
+                    expected = ('installer_running' if scenario in ('marker-owner', 'marker-child', 'marker-installer', 'marker-extracted')
+                                else 'reboot_required' if scenario == 'marker-reboot'
+                                else 'recheck_required' if scenario == 'marker-readiness' else 'marker_unverified')
+                    self.assertEqual(payload['reason'], expected)
+                if scenario in ('install-error', 'restart'):
+                    receipt = json.loads((Path(root)/'InstallONE/winget.active.json').read_text(encoding='utf-8-sig'))
+                    self.assertIs(receipt['completed'], True)
+                    self.assertIs(receipt['reboot_required'], scenario == 'restart')
+
     def test_winget_inventory_failure_keeps_version_without_claiming_scope_check(self):
         path = str(ROOT/'scripts/winget_task.ps1').replace("'", "''")
         for phase, versions, status, reason in (
@@ -51,46 +125,6 @@ function Test-InstalledScope { param($package)
                     self.assertNotIn('scope_verified', result)
                 else:
                     self.assertIs(result['scope_verified'], False)
-
-    def test_winget_calls_support_old_and_new_agreement_parameters(self):
-        path = str(ROOT/'scripts/winget_task.ps1').replace("'", "''")
-        for modern in (False, True):
-            with self.subTest(modern=modern):
-                output = self.powershell(r'''
-$ErrorActionPreference='Stop'; $tokens=$null; $errors=$null
-$ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('__PATH__', [Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
-$fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-AgreementOptions'},$true)
-. ([scriptblock]::Create($fn.Extent.Text))
-function Find-WinGetPackage { [CmdletBinding()] param($Query,$Id,$MatchOption,$Source,$Count __SOURCE__) return $PSBoundParameters }
-function Get-WinGetPackage { [CmdletBinding()] param($Id,$MatchOption,$Source __SOURCE__) return $PSBoundParameters }
-function Install-WinGetPackage { [CmdletBinding()] param($Id,$MatchOption,$Source,$Version,$Scope,$Mode __INSTALL__) return $PSBoundParameters }
-$config=[pscustomobject]@{query='Git.Git'; package_id='Git.Git'; version='2.49.0'}
-$scope='System'
-$agreements=Get-AgreementOptions 'Find-WinGetPackage'
-$getAgreements=Get-AgreementOptions 'Get-WinGetPackage'
-$installAgreements=Get-AgreementOptions 'Install-WinGetPackage'
-$commands=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -in @('Find-WinGetPackage','Get-WinGetPackage','Install-WinGetPackage')},$true))
-if ($commands.Count -ne 5) { throw 'Expected all production package calls' }
-foreach ($command in $commands) {
-    $bound=& ([scriptblock]::Create($command.Extent.Text))
-    if ($bound.Source -ne 'winget') { throw 'Wrong source' }
-    if ([bool]$bound.AcceptSourceAgreements -ne __MODERN__) { throw 'Source agreement not passed correctly' }
-    if ($command.GetCommandName() -eq 'Find-WinGetPackage' -and $bound.Query) {
-        if ($bound.Query -ne 'Git.Git' -or $bound.Count -ne 20) { throw 'Wrong search' }
-    } else {
-        if ($bound.Id -ne 'Git.Git' -or $bound.MatchOption -ne 'Equals') { throw 'Not exact package' }
-    }
-    if ($command.GetCommandName() -eq 'Install-WinGetPackage') {
-        if ($bound.Version -ne '2.49.0' -or $bound.Scope -ne 'System' -or $bound.Mode -ne 'Silent') { throw 'Wrong install' }
-        if ([bool]$bound.AcceptPackageAgreements -ne __MODERN__) { throw 'Package agreement not passed correctly' }
-    }
-}
-'package calls passed'
-'''.replace('__PATH__', path)
-                    .replace('__SOURCE__', ',[switch]$AcceptSourceAgreements' if modern else '')
-                    .replace('__INSTALL__', ',[switch]$AcceptSourceAgreements,[switch]$AcceptPackageAgreements' if modern else '')
-                    .replace('__MODERN__', '$true' if modern else '$false'))
-                self.assertIn('package calls passed', output)
 
     def test_effective_firewall_rejects_broad_rules_any_ports_ranges_and_disabled_profiles(self):
         quoted = str(ROOT/'scripts/prepare_pc.ps1').replace("'", "''")
@@ -434,7 +468,6 @@ function Get-ItemProperty { param($LiteralPath,$ErrorAction)
     if ($LiteralPath -eq $script:installedPath) { [pscustomobject]@{DisplayVersion=$script:installedVersion} }
 }
 $package=New-Object psobject
-$package | Add-Member ScriptMethod GetPackageVersionInfo { param($version) [pscustomobject]@{Id='Git.Git';ProductCodes=$script:codes} }
 $machine='Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Git_is1'
 $user='Registry::HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Git_is1'
 $cases=@(
@@ -442,9 +475,7 @@ $cases=@(
     @('machine',$user,'2.49.0','Git_is1',$false),
     @('remote_user',$user,'2.49.0','Git_is1',$true),
     @('remote_user',$machine,'2.49.0','Git_is1',$false),
-    @('machine',$machine,'2.48.0','Git_is1',$false),
-    @('machine',$machine,'2.49.0','',$false),
-    @('machine',$machine,'2.49.0','..\Git_is1',$false)
+    @('machine',$machine,'2.48.0','Git_is1',$false)
 )
 foreach ($case in $cases) {
     $config=[pscustomobject]@{scope=$case[0];version='2.49.0';package_id='Git.Git'}
@@ -452,9 +483,9 @@ foreach ($case in $cases) {
     $actual=Test-InstalledScope $package
     if ($actual -isnot [bool] -or $actual -ne $case[4]) { throw ('Unexpected scope result: ' + ($case -join ',')) }
 }
-'scope cases passed: 7'
+'scope cases passed: 5'
 """.replace('__PATH__', quoted))
-        self.assertIn('scope cases passed: 7', output)
+        self.assertIn('scope cases passed: 5', output)
 
     def test_reviewed_msi_checks_catalog_product_and_registry_before_and_after_install(self):
         quoted = str(ROOT/'scripts/winget_task.ps1').replace("'", "''")
@@ -471,10 +502,6 @@ $config=[pscustomobject]@{package_id='EclipseAdoptium.Temurin.21.JDK';version='2
     msi_release=[pscustomobject]@{version='21.0.13.10002';product_code='{EDA66F05-1E77-48BF-96D1-D74358434223}';scope='machine'}}
 $actualUuid='fixture'
 $package=[pscustomobject]@{InstalledVersion='21.0.13.10002'}
-$package | Add-Member ScriptMethod GetPackageVersionInfo { param($version)
-    if ($version -cne '21.0.13.102') { throw 'Must query the requested catalog release' }
-    [pscustomobject]@{Id=$script:metadataId;ProductCodes=@($script:code)}
-}
 function Get-ItemProperty { param($LiteralPath,$ErrorAction)
     if ($LiteralPath -ceq $script:path) { [pscustomobject]@{DisplayVersion=$script:version} }
 }
@@ -489,17 +516,16 @@ if (Test-InstalledVersion $package) { throw 'Unknown version accepted' }
 $package.InstalledVersion='21.0.13.10002'
 $script:version='21.0.13.102'
 if (Test-InstalledScope $package) { throw 'Registry must match the verified MSI version' }
-$script:version='21.0.13.10002'; $script:code='{00000000-0000-0000-0000-000000000000}'
-if (Test-InstalledScope $package) { throw 'Wrong catalog product accepted' }
-$script:code=$config.msi_release.product_code; $script:metadataId='Other.JDK'
-if (Test-InstalledScope $package) { throw 'Wrong catalog package accepted' }
+$script:version='21.0.13.10002'; $script:path=$prefix+'{00000000-0000-0000-0000-000000000000}'
+if (Test-InstalledScope $package) { throw 'Wrong registry product accepted' }
+$script:path=$prefix+$config.msi_release.product_code
 $script:metadataId=$config.package_id; $config.scope='remote_user'
 if (Test-InstalledScope $package) { throw 'Wrong scope accepted' }
 $config.scope='machine'; $script:path=$script:path.Replace('HKEY_LOCAL_MACHINE','HKEY_CURRENT_USER')
 if (Test-InstalledScope $package) { throw 'Wrong hive accepted' }
 $script:path=$prefix+$config.package_id+'_Microsoft.Winget.Source_8wekyb3d8bbwe'
 if (Test-InstalledScope $package) { throw 'Portable fallback accepted for reviewed MSI' }
-$script:path=$prefix+$script:code
+$script:path=$prefix+$config.msi_release.product_code
 $task=@($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.TryStatementAst] })[0]
 $installed=@($package)
 if ('__PHASE__' -eq 'before') {
@@ -513,28 +539,6 @@ if ('__PHASE__' -eq 'before') {
                 self.assertEqual(result['product_code'], '{EDA66F05-1E77-48BF-96D1-D74358434223}')
                 self.assertIs(result['scope_verified'], True)
 
-    def test_winget_install_invocation_pins_id_version_scope_and_safety_flags(self):
-        quoted = str(ROOT/'scripts/winget_task.ps1').replace("'", "''")
-        for scope, expected in (('machine', 'System'), ('remote_user', 'User')):
-            with self.subTest(scope=scope):
-                output = self.powershell(r"""
-$ErrorActionPreference='Stop'; $tokens=$null; $errors=$null
-$ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText('__PATH__', [Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
-$task=@($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.TryStatementAst] })[0]
-$fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-AgreementOptions'},$true)
-. ([scriptblock]::Create($fn.Extent.Text))
-$statements=@($task.Body.Statements | Where-Object { $_.Extent.Text.StartsWith('$scope = if') -or $_.Extent.Text.StartsWith('$installAgreements =') -or $_.Extent.Text.StartsWith('$result = Install-WinGetPackage') })
-if ($statements.Count -ne 3) { throw 'Installation invocation not found' }
-function Install-WinGetPackage { param($Id,$MatchOption,$Source,$Version,$Scope,$Mode,[switch]$AcceptSourceAgreements,[switch]$AcceptPackageAgreements)
-    $script:captured=@{id=$Id;match=$MatchOption;source=$Source;version=$Version;scope=$Scope;mode=$Mode;sourceAgreement=[bool]$AcceptSourceAgreements;packageAgreement=[bool]$AcceptPackageAgreements;extra=@($args)}
-}
-$config=[pscustomobject]@{package_id='Git.Git';version='2.49.0';scope='__SCOPE__'}
-& ([scriptblock]::Create(($statements | ForEach-Object {$_.Extent.Text}) -join [Environment]::NewLine))
-$script:captured | ConvertTo-Json -Compress
-""".replace('__PATH__', quoted).replace('__SCOPE__', scope))
-                self.assertEqual(json.loads(output[-1]), dict(id='Git.Git', match='Equals', source='winget', version='2.49.0',
-                    scope=expected, mode='Silent', sourceAgreement=True, packageAgreement=True, extra=[]))
-
     def test_winget_manifest_without_product_code_and_portable_scope(self):
         quoted = str(ROOT/'scripts/winget_task.ps1').replace("'", "''")
         output = self.powershell(r'''
@@ -546,7 +550,6 @@ function Get-ItemProperty { param($LiteralPath,$ErrorAction)
     if ($LiteralPath -ceq $script:installedPath) { $script:entry }
 }
 $package=New-Object psobject
-$package | Add-Member ScriptMethod GetPackageVersionInfo { param($version) [pscustomobject]@{Id=$script:metadataId;ProductCodes=@()} }
 $prefix='Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\'
 $config=[pscustomobject]@{package_id='Git.Git';version='2.56.1';scope='machine'}
 $script:metadataId=$config.package_id
@@ -554,8 +557,7 @@ $script:installedPath=$prefix+'Git_is1'; $script:entry=[pscustomobject]@{Display
 if (-not (Test-InstalledScope $package)) { throw 'Git manifest fallback failed' }
 $config.scope='remote_user'
 if (Test-InstalledScope $package) { throw 'Wrong hive accepted' }
-$config.scope='machine'; $script:metadataId='Fake.App'
-if (Test-InstalledScope $package) { throw 'Wrong metadata accepted' }
+$config.scope='machine'
 $config.package_id='Microsoft.VisualStudioCode'; $script:metadataId=$config.package_id
 $config.version='1.148.0'; $script:entry.DisplayVersion='1.148.0'
 $script:installedPath=$prefix+'{EA457B21-F73E-494C-ACAB-524FDE069978}_is1'
@@ -571,8 +573,7 @@ foreach ($field in @('WinGetPackageIdentifier','WinGetSourceIdentifier','WinGetI
     if (Test-InstalledScope $package) { throw ('Untrusted portable metadata accepted: '+$field) }
     $script:entry.$field=$saved
 }
-$config.package_id='Fake.App'; $script:metadataId=$config.package_id
-if (Test-InstalledScope $package) { throw 'Unknown package matched a default' }
+
 'default scope verification passed'
 '''.replace('__PATH__', quoted))
         self.assertIn('default scope verification passed', output)
