@@ -149,14 +149,17 @@ class AITests(unittest.TestCase):
 
     def test_support_context_is_sent_to_real_provider_contract(self):
         context = dict(results=[dict(seat=4, status='needs_review', reason='unknown', locked=True,
+            connection_check=dict(status='ready', checked='2026-11-29T10:01:00+00:00', mode='ssh'),
             evidence={'installer_exit_code': 1}, timeline=[dict(stage='install', at='2026-11-29T10:00:00+00:00')])], recent_jobs=[])
+        messages = [{'role':'user','content':'실패 원인 알려줘'}, {'role':'assistant','content':'연결을 확인해 주세요.'}, {'role':'user','content':'눌렀어'}]
         def handle(req):
             payload = json.loads(req.content)
             self.assertEqual(req.method, 'POST')
             supplied = json.loads(payload['messages'][0]['content'].split('서버 문맥: ')[-1])
             self.assertEqual(supplied['job'], context)
+            self.assertEqual(payload['messages'][1:], messages)
             return httpx.Response(200, json=response(json.dumps({**result(), 'status':'answer', 'question':'먼저 상태를 확인해 주세요.'})))
-        self.assertEqual(self.interpreter(handle).interpret([{'role':'user','content':'실패 원인 알려줘'}], {'job':context}).status, 'answer')
+        self.assertEqual(self.interpreter(handle).interpret(messages, {'job':context}).status, 'answer')
 
     def test_compaction_preserves_uncertain_results_and_different_success_evidence(self):
         base = dict(status='installed', reason='', locked=False, registered_target_matches=True,

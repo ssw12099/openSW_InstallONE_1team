@@ -534,7 +534,7 @@ export default function Monitoring({
           <p className="muted">
             {enabled
               ? '승인된 테스트 PC의 화면을 확인합니다.'
-              : '모니터링 수신 기능이 비활성화되어 있습니다.'}
+              : '모니터링 수신 기능이 비활성화되어 있습니다. 설치용 PC 연결 상태는 PC 연결 관리에서 확인하세요.'}
           </p>
         </div>
 

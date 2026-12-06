@@ -463,6 +463,87 @@ class APITests(unittest.TestCase):
         self.assertEqual(reviewed['results'][3]['status'], 'not_installed')
         self.assertEqual(reviewed['summary']['real_success'], 0)
 
+    def test_support_acknowledgements_do_not_revive_the_executed_plan(self):
+        self.service.executor = MockExecutor()
+        plan = self.plan()
+        job = self.execute(plan)
+        self.finish(job)
+        saved = self.client.get('/api/conversations/' + plan['conversation_id']).json()
+        for text in ('결과와 원인을 분석해줘', '눌렀어', '아직 똑같아', '그럼 어떻게 해?', '설치하지 말고 설명해줘'):
+            saved = self.plan(text, conversation_id=saved['conversation_id'], version=saved['version'])
+            self.assertEqual(saved['status'], 'answer', text)
+            self.assertNotIn('plan_id', saved)
+            self.assertEqual(saved['job_id'], job)
+            self.assertEqual(len(self.client.get('/api/jobs').json()), 1)
+        retry = self.plan('3번만 다시 설치해줘', conversation_id=saved['conversation_id'], version=saved['version'])
+        self.assertEqual(retry['status'], 'ready')
+        self.assertEqual([d['seat'] for d in retry['plan']['devices']], [3])
+        self.assertEqual(len(self.client.get('/api/jobs').json()), 1)
+
+    def test_support_distinguishes_pending_and_completed_installation_checks(self):
+        self.service.executor = MockExecutor()
+        job = self.execute(self.plan())
+        result = self.finish(job)
+        device = result['results'][3]['device_id']
+        def context():
+            with self.service.store.connect() as db:
+                return self.service.job_context(db, job, 'demo')['results'][3]
+        self.assertNotIn('installation_check', context())
+        answer = self.plan('눌렀어', job_id=job)
+        self.assertEqual(answer['status'], 'answer')
+        self.assertNotIn('installation_check', context())
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        original = self.service.executor.reconcile
+        def slow(*args):
+            gate.wait(3)
+            return original(*args)
+        with patch.object(self.service.executor, 'reconcile', side_effect=slow):
+            self.post(f'/jobs/{job}/devices/{device}/reconcile', {})
+            pending = context()['installation_check']
+            self.assertEqual(pending['status'], 'checking')
+            self.assertIsNone(pending['checked'])
+            gate.set()
+            self.finish(job)
+        completed = context()
+        self.assertEqual(completed['installation_check']['status'], 'not_installed')
+        self.assertEqual(completed['installation_check']['checked'], completed['recorded_at'])
+        self.assertGreater(completed['installation_check']['checked'], pending['started_at'])
+        self.assertFalse(completed['locked'])
+        self.assertEqual(len(self.client.get('/api/jobs').json()), 1)
+
+    def test_support_receives_fresh_connection_checks_without_private_details(self):
+        self.service.executor = MockExecutor()
+        job = self.execute(self.plan())
+        result = self.finish(job)
+        device = result['results'][2]['device_id']
+        answer = self.plan('원인을 분석해줘', job_id=job)
+        self.post(f'/devices/{device}/readiness', {})
+        followup = self.plan('눌렀어', conversation_id=answer['conversation_id'], version=answer['version'])
+        self.assertEqual(followup['status'], 'answer')
+        self.assertIn('연결 확인도 실패', followup['question'])
+        self.assertIn('4번', followup['question'])
+        self.service.interpreter = Mock(interpret=Mock(return_value={**parsed(), 'status':'answer', 'question':'확인 결과를 읽었습니다.'}))
+        with self.service.store.connect(write=True) as db:
+            stored = json.loads(db.execute('SELECT readiness FROM devices WHERE id=?', (device,)).fetchone()[0])
+            stored.update(message='private-message', host='private-host', key='private-key')
+            db.execute('UPDATE devices SET readiness=? WHERE id=?', (dump(stored), device))
+        self.plan('다시 봐줘', job_id=job)
+        context = self.service.interpreter.interpret.call_args.args[1]['job']
+        check = context['results'][2]['connection_check']
+        self.assertEqual(check['status'], 'connection_failed')
+        self.assertEqual(check['mode'], 'mock')
+        self.assertIn('checked', check)
+        self.assertNotIn('private-', json.dumps(context))
+        self.assertNotIn('configuration', json.dumps(check))
+        self.assertEqual(self.service.store.job(job)['results'], result['results'])
+        for change in ({'checked': '2000-01-01T00:00:00+00:00'}, {'mode':'ssh'}, {'configuration':'old-settings'}):
+            with self.subTest(change=change), self.service.store.connect(write=True) as db:
+                db.execute('UPDATE devices SET readiness=? WHERE id=?', (dump({**stored, **change}), device))
+            self.plan('다시 봐줘', job_id=job)
+            context = self.service.interpreter.interpret.call_args.args[1]['job']
+            self.assertNotIn('connection_check', context['results'][2])
+
     def test_concurrent_duplicate_and_overlapping_plan(self):
         gate = threading.Event()
         self.addCleanup(gate.set)

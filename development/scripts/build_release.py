@@ -15,6 +15,7 @@ def build_release(root=ROOT):
     files = [root / name for name in ('server.py', 'desktop.py', 'pc_setup.py',
              'requirements.txt', 'requirements.lock.txt', '.env.example', 'README.md', 'OPERATIONS.md', 'VM_TEST.md')]
     files += list((root / 'installone').glob('*.py'))
+    files += [root / 'assets' / name for name in ('installone.ico', 'pc-setup.ico')]
     files += [root / 'scripts' / name for name in ('prepare_pc.ps1', 'python_task.ps1', 'winget_task.ps1', 'launch_tools.ps1')]
     files += [root / 'frontend/package-lock.json']
     files += [path for path in (root / 'frontend/dist').rglob('*') if path.is_file()]

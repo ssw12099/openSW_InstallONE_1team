@@ -1,8 +1,14 @@
 # 협업·브랜치·병합 규칙
 
+## 현재 통합 단계 · 2026-12-06
+
+현재 `main`과 `test`는 개발 코드와 발표·배포 준비 문서를 함께 반영한 동일한 기준입니다. 기능 브랜치에서 수정·검증·커밋·푸시한 뒤 PR로 반영합니다. 설치 실행 파일에 영향을 주는 변경은 두 EXE를 다시 빌드하고 함께 검증합니다. 현재 실제 이력은 merge commit으로 통합했으며 아래의 Squash는 초기 제안이었습니다.
+
+발표에 사용할 실제 협업 근거는 [발표 가이드](docs/presentation/DEMO_GUIDE.md#우리가-사용한-git-협업-방식), 리빌딩 근거는 [프로토타입 비교](development/COMPARISON.md)를 참고합니다. 초기 후보 브랜치와 개인 로그는 보존합니다. 아래 1~3절은 프로토타입 단계의 운영 규칙입니다.
+
 ## 1. 프로토타입 선정 전
 - 공통 초기 틀을 main에 둔 뒤 각 참여자가 `prototype/이름` 브랜치를 만듭니다.
-- 예: `prototype/sunwoong`, `prototype/geonwoo`, `prototype/jaeheon`, `prototype/jeongbin`.
+- 예: `prototype/sunwoong`, `prototype/geonwoo`, `prototype/jaeheon`, `prototype/jungbin`.
 - 자기 브랜치의 development/ 안에서 폴더·코드·의존성·실행법을 자유롭게 구성합니다.
 - 사람별 개발 폴더를 공통으로 만들지 않습니다. 서로 다른 브랜치가 각각 development/를 가집니다.
 - 프로토타입마다 main을 대상으로 Draft PR 하나를 열어 진행을 공유합니다. 선정 전 코드를 main에 병합하지 않습니다.
@@ -32,10 +38,10 @@
 - 작은 작업 단위로 PR을 만들고 Squash and merge를 기본 제안으로 사용합니다.
 - 통합 담당의 코드 변경도 관련 개발자 한 명이 검토합니다.
 - main 직접 푸시·강제 푸시는 하지 않는 팀 규칙으로 운영합니다. 실제 보호 설정은 아직 적용하지 않았습니다.
-- 공통 데이터·DB·연결 방식은 선정 후 합의하며, 이번 틀에서는 미리 지정하지 않습니다.
+- 현재 공통 데이터·실행 계약은 `development/ARCHITECTURE.md`와 구현을 기준으로 검토합니다. 구조 변경은 관련 호출부와 테스트까지 함께 반영합니다.
 
 ## 5. 완료 보고
 무엇을 바꿨는지 / 어떤 환경에서 무엇을 확인했는지 / 미확인·막힌 점 / 다음 작업을 기록합니다.
 실제 VM 테스트와 모의 테스트를 구분합니다. 단순 설치 명령 종료를 실제 검증 성공으로 기록하지 않습니다.
-API 키, 비밀번호, 실제 접속정보, 원본 DB, VM 이미지, 외부 프로그램 설치 파일은 커밋하지 않습니다. `integration/fr01`의 `InstallONE-테스트/`에는 노트북 테스트를 위해 검증한 InstallONE EXE와 필수 런타임을 함께 커밋합니다. 공개 CA 인증서 `certifi/cacert.pem`은 런타임 구성 요소이며 개인키가 아닙니다. [테스트 EXE 갱신 절차](development/OPERATIONS.md#브랜치의-테스트-exe-갱신)를 따르고, 정식 Release 게시는 별도 요청 때 진행합니다.
+API 키, 비밀번호, 실제 접속정보, 원본 DB, VM 이미지, 외부 프로그램 설치 파일은 커밋하지 않습니다. `main`과 `test`의 `InstallONE-테스트/`에는 노트북 테스트를 위해 검증한 InstallONE EXE와 필수 런타임을 함께 커밋합니다. 공개 CA 인증서 `certifi/cacert.pem`은 런타임 구성 요소이며 개인키가 아닙니다. [테스트 EXE 갱신 절차](development/OPERATIONS.md#브랜치의-테스트-exe-갱신)를 따르고, 정식 Release 게시는 별도 요청 때 진행합니다.
 각 개발자는 선택한 도구에 맞는 제외 규칙을 development/.gitignore에 추가할 수 있습니다.

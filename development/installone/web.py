@@ -29,6 +29,7 @@ def source_digest():
     if manifest.exists():
         return json.loads(manifest.read_text(encoding='utf-8'))['source_sha256']
     paths = [ASSETS / 'server.py', ASSETS / 'desktop.py', ASSETS / 'pc_setup.py', ASSETS / 'requirements.txt', ASSETS / 'frontend/package-lock.json']
+    paths += [ASSETS / 'assets' / name for name in ('installone.ico', 'pc-setup.ico')]
     for folder in ('installone', 'scripts', 'frontend/src'):
         paths.extend(p for p in (ASSETS / folder).rglob('*') if p.is_file() and p.suffix in ('.py', '.ps1', '.jsx', '.css', '.js'))
     content = b''.join(str(p.relative_to(ASSETS)).encode() + p.read_bytes() for p in sorted(paths) if p.exists())
@@ -397,11 +398,13 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None, *, 
             if not device:
                 raise LookupError()
             profile = service().store.profile(db)
+        configuration = settings.fingerprint(device['credential_id'])
         result = {**service().executor.readiness(device, profile), 'checked': now(), 'mode': settings.executor}
         with service().store.connect(write=True) as db:
             # Never attach an old probe to a replaced device or edited profile.
-            if service().store.profile(db)['revision'] == profile['revision']:
-                db.execute('UPDATE devices SET readiness=? WHERE id=? AND revision=?', (dump(result), device_id, device['revision']))
+            if service().store.profile(db)['revision'] == profile['revision'] and settings.fingerprint(device['credential_id']) == configuration:
+                db.execute('UPDATE devices SET readiness=? WHERE id=? AND revision=?',
+                           (dump({**result, 'configuration': configuration}), device_id, device['revision']))
         return result
 
     @app.post('/api/conversations/turn')
