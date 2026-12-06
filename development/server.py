@@ -11,7 +11,7 @@ from installone.security import OperatorAuth, operator_path, private_directory, 
 from installone.web import create_app
 
 
-def build_server(db_path, ai='mock', executor='mock', port=8765):
+def build_server(db_path, ai='mock', executor='mock', port=8765, *, monitor_host=None):
     db_path = Path(db_path).resolve()
     if not db_path.is_relative_to((ROOT / 'runtime').resolve()):
         raise ValueError(f'기록 파일은 {ROOT / "runtime"} 안에 있어야 합니다.')
@@ -33,7 +33,7 @@ def build_server(db_path, ai='mock', executor='mock', port=8765):
                 for field in ('identity_file', 'known_hosts'):
                     protect(Path(entry[field]))
     setup_token = secrets.token_urlsafe(32) if not operator_path(db_path, executor).is_file() else None
-    app = create_app(db_path, settings, setup_token=setup_token)
+    app = create_app(db_path, settings, setup_token=setup_token, monitor_host=monitor_host)
     server = uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=port, proxy_headers=False, access_log=False))
     url = f'http://127.0.0.1:{port}/' + ('#setup=' + setup_token if setup_token else '')
     return server, url
@@ -45,6 +45,7 @@ if __name__ == '__main__':
     parser.add_argument('--executor', choices=['mock', 'ssh'], default='mock')
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument('--db')
+    parser.add_argument('--monitor-host', choices=['192.168.120.1'], default=None)
     parser.add_argument('--setup-admin', action='store_true', help='담당자 비밀번호 설정 또는 재설정 후 종료')
     parser.add_argument('--open-browser', action='store_true', help='서버 준비 후 관리 화면 열기')
     args = parser.parse_args()
@@ -59,7 +60,12 @@ if __name__ == '__main__':
         OperatorAuth(operator_path(db_path, args.executor)).configure(password)
         print('설정 완료. 실행 중인 서버가 있다면 재시작하세요.')
         raise SystemExit(0)
-    server, dashboard_url = build_server(db_path, args.ai, args.executor, args.port)
+    if args.monitor_host and args.executor != 'ssh':
+        parser.error('--monitor-host requires --executor ssh')
+    server, dashboard_url = build_server(
+        db_path, args.ai, args.executor, args.port,
+        monitor_host=args.monitor_host,
+    )
     print(f'InstallONE localhost: ai={args.ai}, executor={args.executor}; Ctrl+C로 종료', flush=True)
     print(f'접속: http://127.0.0.1:{args.port}', flush=True)
     stopped = threading.Event()

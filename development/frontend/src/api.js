@@ -42,7 +42,7 @@ export async function api(path, body, extraHeaders = {}, retry = true) {
     error.status = response.status;
     throw error;
   }
-  if (data.token) token = data.token;
+  if (data.token && !path.startsWith('/monitoring/')) token = data.token;
   return data;
 }
 export async function restoreConversation() {

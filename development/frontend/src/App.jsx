@@ -147,6 +147,9 @@ export default function App({ operatorControls }) {
     setTurnState(null);
   }
   async function selectLab(value) {
+    if (value !== lab) {
+      await api('/monitoring/stop-all', {});
+    }
     await newConversation();
     setLab(value); setSelected(null); localStorage.setItem('installone-lab', value);
   }
@@ -158,6 +161,11 @@ export default function App({ operatorControls }) {
   }
   async function resumeConversation(record) {
     const restored = await api('/conversations/' + record.conversation_id);
+
+    if (restored.lab_id && restored.lab_id !== lab) {
+      await api('/monitoring/stop-all', {});
+    }
+
     setTurnState(null);
     setConversation(restored); setDiscussionJob(restored.job_id || null);
     setLab(restored.lab_id || lab); localStorage.setItem('installone-lab', restored.lab_id || lab);
@@ -213,7 +221,7 @@ export default function App({ operatorControls }) {
           <Seats devices={devices} mock={mock} onManage={() => setPage('pcs')}/></div>}
         {page === 'install' && catalog.labs.length > 0 && !archived && lab && <SeatMap key={lab} devices={devices} saved={catalog.layouts?.[lab]} mock={mock} onUse={putSeatsInRequest} onEdit={() => setPage('pcs')}/>}
         {page === 'history' && <History key={lab} archived={archived} conversations={conversations.filter(c => c.lab_id === lab)} onResume={record => run(() => resumeConversation(record))} jobs={labJobs} detail={jobDetail} selected={selected} setSelected={setSelected} busy={busy} run={run} refresh={refresh} onDiscuss={(job, text) => run(() => discussJob(job, text))}/>}
-        {page === 'monitoring' && !archived && <Monitoring devices={devices} onManage={() => setPage('pcs')}/>}
+        {page === 'monitoring' && !archived && <Monitoring key={lab} lab={lab} devices={devices} onManage={() => setPage('pcs')}/>}
         {page === 'pcs' && lab && !archived && <Admin key={lab} catalog={catalog} lab={lab} devices={devices} busy={busy} run={run} refresh={refreshCatalog} onManageLabs={() => setPage('labs')}/>}
         {page === 'pcs' && lab && !archived && <LayoutEditor key={`${lab}:${devices.length}`} lab={lab} devices={devices} saved={catalog.layouts?.[lab]} busy={busy} run={run} refresh={refreshCatalog}/>}
         {page === 'labs' && <Labs onAdd={() => setPage('pcs')} catalog={catalog} busy={busy} run={run} refresh={refreshCatalog} onManage={async id => { await selectLab(id); setPage('pcs'); }} onRemoved={async id => { if (id === lab) await selectLab(''); }}/>}
