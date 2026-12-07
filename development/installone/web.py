@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field
 from .executors import MockExecutor, SSHExecutor
-from .models import Device, LabLayout, PackageSearch, PlanRef, ProfileEdit, ProgramInput, ProgramRequest, StrictModel, Turn, profile_data, winget_profile
+from .models import Device, LabLayout, PackageSearch, PlanRef, ProfileEdit, ProgramInput, ProgramRequest, ProgramVersionChoice, StrictModel, Turn, profile_data, winget_profile
 from .service import Service
 from .settings import ASSETS, ROOT, Settings
 from .storage import Conflict, Store, dump, now, uid
@@ -290,8 +290,7 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None, *, 
     @app.post('/api/profile')
     def edit_profile(body: ProfileEdit):
         with service().store.connect(write=True) as db:
-            db.execute("UPDATE profiles SET data=?,revision=revision+1 WHERE id='python-lab'", (dump(profile_data(body)),))
-            db.execute("UPDATE devices SET readiness='{}'")
+            service().store.register_version(db, profile_data(body))
         return {'status': 'saved'}
 
     @app.post('/api/programs/search')
@@ -317,9 +316,12 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None, *, 
             raise ValueError('검색 결과에서 프로그램과 정확한 버전을 선택하세요. 서버 재시작 후에는 다시 검색하세요.')
         profile = winget_profile(body, settings.executor)
         with service().store.connect(write=True) as db:
-            db.execute('INSERT INTO profiles VALUES(?,?,1) ON CONFLICT(id) DO UPDATE SET data=excluded.data,revision=profiles.revision+1',
-                       (profile['id'], dump(profile)))
-        return profile
+            return service().store.register_version(db, profile)
+
+    @app.post('/api/programs/select-version')
+    def select_program_version(body: ProgramVersionChoice):
+        with service().store.connect(write=True) as db:
+            return service().store.select_version(db, body, settings.executor)
 
     @app.post('/api/program-requests')
     def program_request(body: ProgramRequest):

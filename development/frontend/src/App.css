@@ -248,3 +248,14 @@
   .sidebar-foot { margin-left: auto; flex-direction: row; align-items: center; padding: 0; border: 0; }
   .sidebar-foot .environment { display: none; }
 }
+
+/* Program catalogue: one card per product, one saved deployment version. */
+.version-card .program-card-body { flex: 1; min-width: 0; }
+.version-card .program-version-label { display: flex; flex-direction: column; gap: 6px; margin: 12px 0 8px; font-size: 12px; font-weight: 600; }
+.version-card select, .version-card input { width: 100%; min-width: 0; }
+.program-version-actions { display: flex; gap: 8px; align-items: center; justify-content: space-between; border-top: 1px solid #e5ebf5; margin-top: 12px; padding-top: 12px; flex-wrap: wrap; }
+.program-version-actions .secondary-button { padding: 7px 12px; }
+.program-version-details { border-top: 1px solid #e5ebf5; padding-top: 12px; margin-top: 12px; font-size: 12px; }
+.program-version-details summary { cursor: pointer; font-weight: 600; }
+.program-version-form { display: grid; gap: 10px; margin-top: 10px; }
+.program-version-form label { display: grid; gap: 5px; }
