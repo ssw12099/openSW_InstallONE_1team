@@ -3,6 +3,8 @@
 import argparse
 import getpass
 import ssl
+import sys
+from ipaddress import IPv4Address, IPv4Network
 import time
 from pathlib import Path
 from uuid import UUID
@@ -14,7 +16,27 @@ from monitor_capture import capture_screen
 
 FRAME_INTERVAL = 2.0
 MAX_FRAME_BYTES = 300_000
-SERVER_URL = "https://192.168.120.1:8766"
+PRIVATE_NETWORKS = (
+    IPv4Network("10.0.0.0/8"),
+    IPv4Network("172.16.0.0/12"),
+    IPv4Network("192.168.0.0/16"),
+)
+
+
+def server_url(host):
+    address = IPv4Address(host)
+
+    if not any(address in network for network in PRIVATE_NETWORKS):
+        raise ValueError("Private IPv4 address required.")
+
+    return f"https://{address}:8766"
+
+
+def agent_folder():
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+
+    return Path(__file__).resolve().parent
 
 
 def main():
@@ -26,8 +48,14 @@ def main():
     parser.add_argument("--device-uuid", required=True)
     parser.add_argument("--revision", required=True, type=int)
     parser.add_argument("--cert", required=True)
+    parser.add_argument("--server-host", required=True)
 
     args = parser.parse_args()
+
+    try:
+        url = server_url(args.server_host)
+    except ValueError:
+        raise SystemExit("Invalid management server address.")
 
     try:
         device_uuid = str(UUID(args.device_uuid))
@@ -46,7 +74,7 @@ def main():
     cert_path = Path(args.cert)
 
     if not cert_path.is_absolute():
-        cert_path = Path(__file__).resolve().parent / cert_path
+        cert_path = agent_folder() / cert_path
 
     cert_path = cert_path.resolve()
 
@@ -60,7 +88,7 @@ def main():
     print("=" * 55)
     print("InstallONE Monitoring Agent")
     print("=" * 55)
-    print(f"Management server: {SERVER_URL}")
+    print(f"Management server: {url}")
     print(f"Device ID: {args.device_id}")
     print(f"Device UUID: {device_uuid}")
     print("Screen sharing interval: 2 seconds")
@@ -90,7 +118,7 @@ def main():
         "Content-Type": "image/jpeg",
     }
 
-    frame_url = f"{SERVER_URL}/frame/{args.device_id}"
+    frame_url = f"{url}/frame/{args.device_id}"
 
     sent = 0
 
@@ -102,7 +130,7 @@ def main():
             follow_redirects=False,
         ) as client:
 
-            health = client.get(f"{SERVER_URL}/health")
+            health = client.get(f"{url}/health")
             health.raise_for_status()
 
             if health.json().get("service") != "InstallONE Monitoring":

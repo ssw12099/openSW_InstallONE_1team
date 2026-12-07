@@ -1,7 +1,6 @@
 """HTTPS receiver for approved InstallONE monitoring sessions."""
 
 import asyncio
-import ipaddress
 import ssl
 
 from threading import RLock
@@ -11,12 +10,15 @@ from fastapi.responses import JSONResponse
 
 import uvicorn
 
-from .settings import ROOT
+from .monitor_network import (
+    MONITOR_PORT,
+    validate_local_monitor_host,
+)
+from .monitor_tls import monitor_tls_paths
+from .monitor_deploy import ensure_monitor_certificate
 from .monitoring import MAX_FRAME_BYTES
 
 
-MONITOR_PORT = 8766
-TLS_FOLDER = ROOT / "runtime" / "monitoring" / "tls"
 
 
 def create_receiver_app(
@@ -205,15 +207,11 @@ def build_receiver(
     device_lookup=None,
     shared_lock=None,
 ):
-    address = ipaddress.IPv4Address(host)
+    address = validate_local_monitor_host(host)
 
-    if address != ipaddress.IPv4Address("192.168.120.1"):
-        raise ValueError(
-            "Only the approved VMware host is allowed."
-        )
+    ensure_monitor_certificate(address)
 
-    certificate = TLS_FOLDER / "monitor-cert.pem"
-    private_key = TLS_FOLDER / "monitor-key.pem"
+    certificate, private_key = monitor_tls_paths(address)
 
     for path in (certificate, private_key):
         if not path.is_file():

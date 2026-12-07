@@ -43,12 +43,17 @@ class MonitorDesktopTests(unittest.TestCase):
         self.info = self.stack.enter_context(patch.object(desktop.messagebox, 'showinfo'))
         self.error = self.stack.enter_context(patch.object(desktop.messagebox, 'showerror'))
         self.save = self.stack.enter_context(patch.object(desktop.filedialog, 'asksaveasfilename'))
+        self.addresses = mock(
+            'monitor_addresses',
+            return_value=['192.168.120.1', '192.168.56.1'],
+        )
         self.app = desktop.Desktop(self.root)
 
     def real(self, enabled=True):
         self.app.mode.set('실제 운영')
         self.app.db.set('runtime/ssh.sqlite3')
         self.app.monitor_enabled.set(enabled)
+        self.app.monitor_host.set('192.168.120.1')
 
     def run_worker(self):
         self.thread.return_value.start.assert_called_once()
@@ -96,8 +101,42 @@ class MonitorDesktopTests(unittest.TestCase):
         self.app.start()
         self.run_worker()
         self.confirm.assert_called_once()
-        self.certificate.assert_called_once_with(self.desktop.MONITOR_HOST)
-        self.build.assert_called_once_with(self.app.path(), 'haigpt', 'ssh', monitor_host=self.desktop.MONITOR_HOST)
+        self.certificate.assert_called_once_with('192.168.120.1')
+        self.build.assert_called_once_with(self.app.path(), 'haigpt', 'ssh', monitor_host='192.168.120.1')
+
+    def test_alternate_monitor_address(self):
+        self.real()
+        self.app.monitor_host.set('192.168.56.1')
+        self.app.start()
+        self.run_worker()
+        self.certificate.assert_called_once_with('192.168.56.1')
+        self.build.assert_called_once_with(
+            self.app.path(), 'haigpt', 'ssh',
+            monitor_host='192.168.56.1',
+        )
+
+    def test_missing_monitor_address_blocks_start(self):
+        self.real()
+        self.app.monitor_host.set('')
+        self.app.start()
+        self.assert_not_started()
+        self.certificate.assert_not_called()
+        self.error.assert_called_once()
+
+    def test_nonlocal_monitor_address_blocks_start(self):
+        self.real()
+        self.app.monitor_host.set('192.168.99.1')
+        self.app.start()
+        self.assert_not_started()
+        self.certificate.assert_not_called()
+
+    def test_refresh_removes_unavailable_address(self):
+        self.real()
+        self.addresses.return_value = ['192.168.56.1']
+        self.app.refresh_monitor_addresses()
+        self.assertEqual(
+            self.app.monitor_host.get(), '192.168.56.1'
+        )
 
     def test_monitoring_consent_cancelled(self):
         self.real()
@@ -159,7 +198,7 @@ class MonitorDesktopTests(unittest.TestCase):
             archive.writestr('README.txt', 'fixture')
         self.kit.return_value = buffer.getvalue()
         self.app.export_monitor_agent()
-        self.kit.assert_called_once_with()
+        self.kit.assert_called_once_with('192.168.120.1')
         self.assertEqual(destination.read_bytes(), buffer.getvalue())
         self.info.assert_called_once()
         self.error.assert_not_called()

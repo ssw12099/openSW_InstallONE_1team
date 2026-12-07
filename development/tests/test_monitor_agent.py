@@ -32,6 +32,7 @@ class MonitorAgentTests(unittest.TestCase):
             "--device-uuid",
             "cb1b4d56-d242-cf86-9a80-887f78314ca9",
             "--revision", "1",
+            "--server-host", "192.168.120.1",
             "--cert", str(self.cert),
         ]
 

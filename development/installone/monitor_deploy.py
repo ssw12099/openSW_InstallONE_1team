@@ -1,3 +1,4 @@
+import json
 
 """Prepare monitoring TLS and export a public-only VM agent kit."""
 
@@ -10,13 +11,21 @@ from ipaddress import IPv4Address
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 
-from .monitor_tls import create_monitor_certificate
+from .monitor_tls import (
+    create_monitor_certificate,
+    monitor_tls_folder,
+    monitor_tls_paths,
+)
+from .monitor_network import (
+    MONITOR_PORT,
+    validate_local_monitor_host,
+    monitor_url,
+)
 from .security import protect_tree
 from .settings import ASSETS, ROOT
 
 
 MONITOR_HOST = "192.168.120.1"
-MONITOR_PORT = 8766
 
 AGENT_FILES = (
     "monitor_agent.py",
@@ -67,18 +76,16 @@ py -3.11 -m venv .venv
 def ensure_monitor_certificate(host=MONITOR_HOST):
     """Create TLS files only when neither file exists."""
 
-    if host != MONITOR_HOST:
-        raise ValueError(
-            "승인된 VMware 테스트 주소만 사용할 수 있습니다."
-        )
+    host = validate_local_monitor_host(host)
 
-    folder = ROOT / "runtime" / "monitoring" / "tls"
+    folder = monitor_tls_folder(host, root=ROOT)
 
-    cert_path = folder / "monitor-cert.pem"
-    key_path = folder / "monitor-key.pem"
+    cert_path, key_path = monitor_tls_paths(
+        host, root=ROOT
+    )
 
     if not cert_path.exists() and not key_path.exists():
-        create_monitor_certificate(host)
+        create_monitor_certificate(host, root=ROOT)
 
     if not cert_path.is_file() or not key_path.is_file():
         raise ValueError(
@@ -143,7 +150,7 @@ def ensure_monitor_certificate(host=MONITOR_HOST):
     return cert_path
 
 
-def build_monitor_agent_kit():
+def build_monitor_agent_kit(host=MONITOR_HOST):
     """Return an agent ZIP containing only explicitly allowed files."""
 
     scripts = ASSETS / "scripts"
@@ -164,7 +171,7 @@ def build_monitor_agent_kit():
                 f"에이전트 배포 파일을 확인하세요: {name}"
             )
 
-    cert_path = ensure_monitor_certificate()
+    cert_path = ensure_monitor_certificate(host)
 
     certificate = x509.load_pem_x509_certificate(
         cert_path.read_bytes()
@@ -189,6 +196,14 @@ def build_monitor_agent_kit():
             )
 
         archive.writestr(
+            "monitor-config.json",
+            json.dumps({
+                "server_host": host,
+                "server_port": MONITOR_PORT,
+                "certificate": "monitor-cert.pem",
+            }, indent=2),
+        )
+        archive.writestr(
             "monitor-cert.pem",
             public_certificate,
         )
@@ -200,7 +215,10 @@ def build_monitor_agent_kit():
 
         archive.writestr(
             "README.txt",
-            AGENT_README.encode("utf-8-sig"),
+            AGENT_README.replace(
+                "https://192.168.120.1:8766",
+                monitor_url(host),
+            ).encode("utf-8-sig"),
         )
 
     return output.getvalue()

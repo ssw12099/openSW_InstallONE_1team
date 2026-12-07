@@ -9,9 +9,18 @@ import uvicorn
 from installone.settings import ROOT, Settings
 from installone.security import OperatorAuth, operator_path, private_directory, protect, protect_tree
 from installone.web import create_app
+from installone.monitor_network import validate_local_monitor_host
 
 
 def build_server(db_path, ai='mock', executor='mock', port=8765, *, monitor_host=None):
+    if monitor_host is not None:
+        if executor != "ssh":
+            raise ValueError("Monitoring requires SSH mode.")
+
+        monitor_host = validate_local_monitor_host(
+            monitor_host
+        )
+
     db_path = Path(db_path).resolve()
     if not db_path.is_relative_to((ROOT / 'runtime').resolve()):
         raise ValueError(f'기록 파일은 {ROOT / "runtime"} 안에 있어야 합니다.')
@@ -45,7 +54,11 @@ if __name__ == '__main__':
     parser.add_argument('--executor', choices=['mock', 'ssh'], default='mock')
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument('--db')
-    parser.add_argument('--monitor-host', choices=['192.168.120.1'], default=None)
+    parser.add_argument(
+        '--monitor-host',
+        default=None,
+        help='Local private IPv4 address for monitoring',
+    )
     parser.add_argument('--setup-admin', action='store_true', help='담당자 비밀번호 설정 또는 재설정 후 종료')
     parser.add_argument('--open-browser', action='store_true', help='서버 준비 후 관리 화면 열기')
     args = parser.parse_args()

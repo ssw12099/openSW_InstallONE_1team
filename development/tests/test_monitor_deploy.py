@@ -24,7 +24,7 @@ class MonitorDeployTests(unittest.TestCase):
         self.root = Path(temporary.name).resolve()
 
         self.tls = (
-            self.root / "runtime" / "monitoring" / "tls"
+            self.root / "runtime" / "monitoring" / "tls" / "192.168.120.1"
         )
 
         self.cert = self.tls / "monitor-cert.pem"
@@ -128,12 +128,42 @@ class MonitorDeployTests(unittest.TestCase):
             monitor_deploy.ensure_monitor_certificate()
 
     def test_certificate_for_other_host_is_rejected(self):
+        monitor_deploy.ensure_monitor_certificate()
+
         monitor_tls.create_monitor_certificate(
             "192.168.120.2"
         )
 
+        other_cert, other_key = monitor_tls.monitor_tls_paths(
+            "192.168.120.2", root=self.root
+        )
+
+        self.cert.write_bytes(other_cert.read_bytes())
+        self.key.write_bytes(other_key.read_bytes())
+
         with self.assertRaises(ValueError):
             monitor_deploy.ensure_monitor_certificate()
+
+    def test_certificate_validation_is_independent_of_host_network(self):
+        with patch.object(
+            monitor_deploy,
+            "validate_local_monitor_host",
+            side_effect=lambda host: host,
+        ):
+            first = monitor_deploy.ensure_monitor_certificate(
+                "192.168.120.1"
+            )
+            second = monitor_deploy.ensure_monitor_certificate(
+                "192.168.56.1"
+            )
+
+        self.assertNotEqual(first, second)
+        self.assertTrue(first.is_file())
+        self.assertTrue(second.is_file())
+        self.assertNotEqual(
+            first.read_bytes(),
+            second.read_bytes(),
+        )
 
     def test_invalid_certificate_is_rejected(self):
         monitor_deploy.ensure_monitor_certificate()
@@ -154,6 +184,7 @@ class MonitorDeployTests(unittest.TestCase):
         expected = {
             "monitor_agent.py",
             "monitor_capture.py",
+            "monitor-config.json",
             "monitor-cert.pem",
             "requirements.txt",
             "README.txt",

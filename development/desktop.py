@@ -18,8 +18,13 @@ from installone.desktop_keys import AccessKeyWindow
 from installone.security import OperatorAuth, operator_path, private_directory, protect
 from installone.settings import ASSETS, ROOT, Settings
 from server import build_server
+from installone.monitor_network import monitor_addresses
+from installone.monitor_preferences import (
+    load_saved_addresses,
+    add_address,
+    remove_address,
+)
 from installone.monitor_deploy import (
-    MONITOR_HOST,
     ensure_monitor_certificate,
     build_monitor_agent_kit,
 )
@@ -87,11 +92,18 @@ class Desktop:
         config = load_config()
         self.real_setup_complete = config.get('real_setup_complete', False)
         self.monitor_enabled = tk.BooleanVar(value=False)
+        addresses = self.available_monitor_addresses()
+        saved_host = config.get('monitor_host', '')
+        self.monitor_host = tk.StringVar(
+            value=saved_host if saved_host in addresses
+            else addresses[0] if len(addresses) == 1
+            else ''
+        )
         self.mode, self.db = tk.StringVar(value='실제 운영' if config['mode'] == 'ssh' else '체험'), tk.StringVar(value=config['db'])
         self.status = tk.StringVar(value='사용 모드를 확인하고 서버 시작을 누르세요. 준비가 끝나면 관리 화면이 열립니다.')
         root.title('InstallONE')
-        root.geometry('760x660')
-        root.minsize(740, 630)
+        root.geometry('780x740')
+        root.minsize(760, 700)
         style = ttk.Style(root)
         style.configure('.', font=('맑은 고딕', 10))
         frame = ttk.Frame(root, padding=24)
@@ -118,9 +130,60 @@ class Desktop:
         )
         self.monitor_check.pack(anchor='w')
 
+        address_row = ttk.Frame(monitor_frame)
+        address_row.pack(fill='x', pady=6)
+
+        ttk.Label(
+            address_row,
+            text='관리 PC IP 주소',
+        ).pack(side='left', padx=(0, 10))
+
+        self.monitor_addresses = ttk.Combobox(
+            address_row,
+            textvariable=self.monitor_host,
+            values=addresses,
+            state='readonly',
+            width=20,
+        )
+        self.monitor_addresses.pack(side='left')
+
+        self.monitor_refresh = ttk.Button(
+            address_row,
+            text='새로고침',
+            command=self.refresh_monitor_addresses,
+        )
+        self.monitor_refresh.pack(side='left', padx=8)
+
+        manual_row = ttk.Frame(monitor_frame)
+        manual_row.pack(fill='x', pady=4)
+
+        self.manual_monitor_host = tk.StringVar()
+
+        self.monitor_entry = ttk.Entry(
+            manual_row,
+            textvariable=self.manual_monitor_host,
+            width=25,
+        )
+        self.monitor_entry.pack(side='left', padx=(0, 8))
+
+        self.monitor_add = ttk.Button(
+            manual_row,
+            text='\ucd94\uac00',
+            command=self.add_monitor_address,
+        )
+        self.monitor_add.pack(side='left', padx=4)
+
+        self.monitor_remove = ttk.Button(
+            manual_row,
+            text='\uc0ad\uc81c',
+            command=self.remove_monitor_address,
+        )
+        self.monitor_remove.pack(side='left', padx=4)
+
         ttk.Label(
             monitor_frame,
-            text=f'테스트 전용 HTTPS 수신 주소: {MONITOR_HOST}:8766',
+            text='대상 VM과 통신 가능한 주소를 선택하세요. HTTPS 포트: 8766',
+            wraplength=650,
         ).pack(anchor='w', pady=4)
 
         self.monitor_export = ttk.Button(
@@ -220,7 +283,67 @@ class Desktop:
             else:
                 messagebox.showerror('기록 선택', 'runtime 안의 작업 기록 파일을 선택하세요. 백업은 기록 복원 버튼을 사용하세요.', parent=self.root)
 
+    def available_monitor_addresses(self):
+        return sorted(
+            set(monitor_addresses())
+            | set(load_saved_addresses())
+        )
+
+    def add_monitor_address(self):
+        try:
+            host = add_address(
+                self.manual_monitor_host.get()
+            )
+            self.refresh_monitor_addresses()
+            self.monitor_host.set(host)
+            self.manual_monitor_host.set('')
+        except Exception as exc:
+            messagebox.showerror('IP', str(exc))
+
+    def remove_monitor_address(self):
+        try:
+            host = self.monitor_host.get()
+
+            if not host:
+                return
+
+            remove_address(host)
+            self.refresh_monitor_addresses()
+
+        except Exception as exc:
+            messagebox.showerror('IP', str(exc))
+
+    def refresh_monitor_addresses(self):
+        addresses = self.available_monitor_addresses()
+        self.monitor_addresses.configure(values=addresses)
+
+        if self.monitor_host.get() not in addresses:
+            self.monitor_host.set(
+                addresses[0] if len(addresses) == 1 else ''
+            )
+
+    def selected_monitor_host(self):
+        host = self.monitor_host.get()
+
+        if not host or host not in monitor_addresses():
+            raise ValueError(
+                '대상 VM과 통신 가능한 관리 PC IP 주소를 선택하세요.'
+            )
+
+        return host
+
     def controls(self, running):
+        state = 'disabled' if running else 'normal'
+
+        self.monitor_entry.configure(state=state)
+        self.monitor_add.configure(state=state)
+        self.monitor_remove.configure(state=state)
+        self.monitor_addresses.configure(
+            state='disabled' if running else 'readonly'
+        )
+        self.monitor_refresh.configure(
+            state='disabled' if running else 'normal'
+        )
         self.modes.configure(state='disabled' if running else 'readonly')
         self.monitor_check.configure(
             state='disabled' if running else 'normal'
@@ -265,7 +388,7 @@ class Desktop:
             return
 
         try:
-            data = build_monitor_agent_kit()
+            data = build_monitor_agent_kit(self.selected_monitor_host())
             Path(destination).write_bytes(data)
 
             messagebox.showinfo(
@@ -329,8 +452,8 @@ class Desktop:
                 return
 
             try:
-                ensure_monitor_certificate(MONITOR_HOST)
-                monitor_host = MONITOR_HOST
+                monitor_host = self.selected_monitor_host()
+                ensure_monitor_certificate(monitor_host)
             except Exception as exc:
                 messagebox.showerror(
                     '모니터링 준비 실패',
@@ -482,7 +605,7 @@ class Desktop:
                 self.opened = True
                 try:
                     temporary = CONFIG.with_suffix('.tmp')
-                    temporary.write_text(json.dumps({'mode': 'ssh' if self.mode.get() == '실제 운영' else 'mock', 'db': str(self.path().relative_to(ROOT)), 'real_setup_complete': self.real_setup_complete}), encoding='utf-8')
+                    temporary.write_text(json.dumps({'mode': 'ssh' if self.mode.get() == '실제 운영' else 'mock', 'db': str(self.path().relative_to(ROOT)), 'real_setup_complete': self.real_setup_complete, 'monitor_host': self.monitor_host.get()}), encoding='utf-8')
                     protect(temporary)
                     temporary.replace(CONFIG)
                 except (OSError, ValueError) as exc:
