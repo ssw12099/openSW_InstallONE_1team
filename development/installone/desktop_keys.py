@@ -51,6 +51,7 @@ class AccessKeyWindow(tk.Toplevel):
                   '준비 ZIP에는 공개키만 포함됩니다.', wraplength=850).pack(anchor='w', pady=8)
         self.key_id, self.previous, self.address = tk.StringVar(), tk.StringVar(), tk.StringVar()
         self.purpose = tk.StringVar(value=next(iter(PURPOSES)))
+        self.include_monitor = tk.BooleanVar(value=False)
         self.fingerprint, self.notice = tk.StringVar(), tk.StringVar()
         ttk.Label(frame, text='관리 PC 키').pack(anchor='w')
         self.keys = ttk.Combobox(frame, textvariable=self.key_id, state='readonly')
@@ -73,6 +74,15 @@ class AccessKeyWindow(tk.Toplevel):
         ttk.Label(fields, text='관리 PC 주소 · 직접 선택').grid(row=0, column=1, sticky='w')
         self.addresses = ttk.Combobox(fields, textvariable=self.address, state='readonly')
         self.addresses.grid(row=1, column=1, sticky='ew')
+
+        ttk.Checkbutton(
+            fields,
+            text='화면 모니터링 에이전트 포함',
+            variable=self.include_monitor,
+        ).grid(
+            row=2, column=0, columnspan=2,
+            sticky='w', pady=(8, 0),
+        )
         ttk.Label(frame, text='대상 PC와 통신할 수 있는 관리 PC 주소를 선택하세요. 고정 주소 또는 DHCP 예약으로 유지하세요.',
                   wraplength=850).pack(anchor='w', pady=6)
         ttk.Label(frame, text='교체할 이전 키 · 키 교체할 때만 선택').pack(anchor='w')
@@ -208,7 +218,32 @@ class AccessKeyWindow(tk.Toplevel):
             initialfile='InstallONE-PC-setup.zip', defaultextension='.zip', filetypes=[('준비 도구 ZIP', '*.zip')])
         if not destination:
             return
-        content = kit(self.settings, address, mode=mode, key_id=key['id'], previous_key_id=previous)
+        monitor_host = None
+
+        if self.include_monitor.get():
+            if mode != 'prepare':
+                raise ValueError(
+                    '모니터링은 새 PC 준비 모드에서만 추가할 수 있습니다.'
+                )
+
+            if not messagebox.askyesno(
+                '화면 모니터링 승인',
+                'Include the screen sharing agent for an approved PC?'
+                '\nScreen capture requires separate user consent.',
+                parent=self,
+            ):
+                return
+
+            monitor_host = address
+
+        content = kit(
+            self.settings,
+            address,
+            mode=mode,
+            key_id=key['id'],
+            previous_key_id=previous,
+            monitor_host=monitor_host,
+        )
         self.write_file(destination, content)
         self.refresh()
         self.notice.set('준비 ZIP을 저장했습니다. 대상 PC에서 실행한 뒤 결과 파일을 가져와야 적용 상태가 반영됩니다.')

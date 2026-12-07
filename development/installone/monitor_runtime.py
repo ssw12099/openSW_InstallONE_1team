@@ -44,6 +44,22 @@ class MonitorRuntime:
             except Exception:
                 self.manager.clear()
 
+    def lookup_uuid(self, value):
+        from uuid import UUID
+
+        try:
+            value = str(UUID(value))
+        except (ValueError, TypeError, AttributeError):
+            return None
+
+        matches = [
+            device
+            for device in self.get_devices()
+            if device.get("device_uuid") == value
+        ]
+
+        return matches[0] if len(matches) == 1 else None
+
     def start(self, host, port=8766):
         if self.thread and self.thread.is_alive():
             raise RuntimeError(
@@ -59,6 +75,8 @@ class MonitorRuntime:
             monitor_auth=self.manager.auth,
             device_lookup=self.device_lookup,
             shared_lock=self.manager.lock,
+            monitor_manager=self.manager,
+            uuid_lookup=self.lookup_uuid,
         )
 
         self.thread = threading.Thread(

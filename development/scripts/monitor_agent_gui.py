@@ -1,4 +1,7 @@
+import base64
 import json
+import queue
+import re
 import ssl
 import sys
 import threading
@@ -6,12 +9,17 @@ import tkinter as tk
 
 from pathlib import Path
 from tkinter import ttk, messagebox
-from uuid import UUID
 
 import httpx
 
 from monitor_agent import server_url
 from monitor_capture import capture_screen
+
+from installone.monitor_device import load_device_uuid
+from installone.monitor_identity import (
+    load_identity,
+    sign_challenge,
+)
 
 
 def application_folder():
@@ -24,45 +32,126 @@ def application_folder():
 def load_config(folder):
     folder = Path(folder)
 
-    config = json.loads(
+    data = json.loads(
         (folder / "monitor-config.json").read_text(
             encoding="utf-8-sig"
         )
     )
 
-    url = server_url(config["server_host"])
-
-    if config["server_port"] != 8766:
+    if data.get("server_port") != 8766:
         raise ValueError("Invalid server port.")
 
-    if config["certificate"] != "monitor-cert.pem":
-        raise ValueError("Invalid certificate filename.")
+    if data.get("certificate") != "monitor-cert.pem":
+        raise ValueError("Invalid certificate.")
 
-    certificate = folder / "monitor-cert.pem"
+    url = server_url(data["server_host"])
 
     context = ssl.create_default_context(
-        cafile=str(certificate)
+        cafile=str(folder / "monitor-cert.pem")
     )
 
     return url, context
+
+
+def authenticate(client, url, device_uuid, identity):
+    endpoint = f"{url}/pairing/{device_uuid}"
+
+    response = client.get(endpoint)
+
+    if response.status_code == 404:
+        return None
+
+    response.raise_for_status()
+
+    challenge = response.json()
+
+    device_id = challenge["device_id"]
+    revision = challenge["revision"]
+
+    if challenge["device_uuid"] != device_uuid:
+        raise ValueError("Device UUID mismatch.")
+
+    if not isinstance(device_id, str) or not re.fullmatch(
+        r"[A-Za-z0-9_-]{1,128}", device_id
+    ):
+        raise ValueError("Invalid device ID.")
+
+    if type(revision) is not int or revision < 1:
+        raise ValueError("Invalid revision.")
+
+    payload = base64.b64decode(
+        challenge["payload"], validate=True
+    )
+
+    prefix = (
+        f"InstallONE-Monitor-v1|"
+        f"{device_id}|{device_uuid}|{revision}|"
+    ).encode("ascii")
+
+    if not payload.startswith(prefix):
+        raise ValueError("Invalid challenge.")
+
+    nonce = payload[len(prefix):]
+
+    if not re.fullmatch(rb"[0-9a-f]{64}", nonce):
+        raise ValueError("Invalid challenge nonce.")
+
+    signature = sign_challenge(identity, payload)
+
+    response = client.post(
+        endpoint,
+        json={
+            "approved": True,
+            "signature": signature,
+        },
+    )
+
+    response.raise_for_status()
+
+    result = response.json()
+
+    if (
+        result.get("device_id") != device_id
+        or result.get("device_uuid") != device_uuid
+        or result.get("revision") != revision
+    ):
+        raise ValueError("Authentication mismatch.")
+
+    token = result.get("token")
+
+    if not isinstance(token, str) or not 1 <= len(token) <= 128:
+        raise ValueError("Invalid session token.")
+
+    return {
+        "device_id": device_id,
+        "device_uuid": device_uuid,
+        "revision": revision,
+        "token": token,
+    }
 
 
 class MonitorAgentGUI:
 
     def __init__(self, root):
         self.root = root
-        self.root.title("InstallONE 화면 공유")
-        self.root.geometry("540x440")
-        self.root.resizable(False, False)
+        self.folder = application_folder()
 
+        self.url, self.context = load_config(self.folder)
+
+        self.device_uuid = load_device_uuid(self.folder)
+
+        self.identity = load_identity(
+            self.folder / "identity"
+        )
+
+        self.messages = queue.Queue()
         self.stop_event = threading.Event()
         self.worker = None
         self.closing = False
 
-        self.device_id = tk.StringVar()
-        self.device_uuid = tk.StringVar()
-        self.revision = tk.StringVar(value="1")
-        self.token = tk.StringVar()
+        root.title("InstallONE 화면 공유")
+        root.geometry("540x360")
+        root.resizable(False, False)
 
         self.status = tk.StringVar(
             value="화면 공유 대기 중"
@@ -70,84 +159,42 @@ class MonitorAgentGUI:
 
         self.frame_count = tk.StringVar(value="0")
 
-        frame = ttk.Frame(root, padding=20)
+        frame = ttk.Frame(root, padding=24)
         frame.pack(fill="both", expand=True)
 
         ttk.Label(
             frame,
-            text="InstallONE 모니터링",
+            text="InstallONE 화면 공유",
             font=("맑은 고딕", 18, "bold"),
-        ).pack(anchor="w")
+        ).pack(anchor="w", pady=(0, 16))
 
         ttk.Label(
             frame,
-            text="승인된 대상 PC 화면 공유",
-        ).pack(anchor="w", pady=(0, 15))
-
-        self.url = None
-        self.context = None
-
-        try:
-            self.url, self.context = load_config(
-                application_folder()
-            )
-        except Exception:
-            self.status.set("접속 설정 또는 인증서 확인 필요")
+            text=f"관리 서버: {self.url}",
+        ).pack(anchor="w", pady=4)
 
         ttk.Label(
             frame,
-            text=f"관리 서버: {self.url or '미설정'}",
-        ).pack(anchor="w", pady=5)
+            text="장치 인증: 자동 설정 완료",
+        ).pack(anchor="w", pady=4)
 
-        self.entries = []
-
-        for label, variable in (
-            ("PC ID", self.device_id),
-            ("PC UUID", self.device_uuid),
-            ("등록 버전", self.revision),
-            ("연결 토큰", self.token),
-        ):
-            row = ttk.Frame(frame)
-            row.pack(fill="x", pady=4)
-
-            ttk.Label(
-                row,
-                text=label,
-                width=12,
-            ).pack(side="left")
-
-            entry = ttk.Entry(
-                row,
-                textvariable=variable,
-                show="*" if variable is self.token else "",
-            )
-
-            entry.pack(side="left", fill="x", expand=True)
-            self.entries.append(entry)
-
-        ttk.Separator(frame).pack(fill="x", pady=12)
+        ttk.Separator(frame).pack(
+            fill="x", pady=14
+        )
 
         ttk.Label(
             frame,
             textvariable=self.status,
-            font=("맑은 고딕", 11, "bold"),
+            wraplength=470,
+        ).pack(anchor="w", pady=6)
+
+        ttk.Label(
+            frame,
+            textvariable=self.frame_count,
         ).pack(anchor="w")
 
-        count_row = ttk.Frame(frame)
-        count_row.pack(fill="x", pady=5)
-
-        ttk.Label(
-            count_row,
-            text="전송한 화면:",
-        ).pack(side="left")
-
-        ttk.Label(
-            count_row,
-            textvariable=self.frame_count,
-        ).pack(side="left", padx=8)
-
         buttons = ttk.Frame(frame)
-        buttons.pack(fill="x", pady=10)
+        buttons.pack(fill="x", pady=18)
 
         self.start_button = ttk.Button(
             buttons,
@@ -155,7 +202,7 @@ class MonitorAgentGUI:
             command=self.start,
         )
         self.start_button.pack(
-            side="left", fill="x", expand=True, padx=4
+            side="left", expand=True, fill="x", padx=4
         )
 
         self.stop_button = ttk.Button(
@@ -165,96 +212,52 @@ class MonitorAgentGUI:
             state="disabled",
         )
         self.stop_button.pack(
-            side="left", fill="x", expand=True, padx=4
+            side="left", expand=True, fill="x", padx=4
         )
 
         ttk.Label(
             frame,
-            text="화면은 저장하지 않으며 언제든 중지할 수 있습니다.",
-            wraplength=480,
+            text="화면은 승인 후에만 전송되며 녹화하지 않습니다.",
+            wraplength=470,
         ).pack(anchor="w")
 
-        self.root.protocol(
-            "WM_DELETE_WINDOW", self.close
-        )
-
-    def controls(self, running):
-        for entry in self.entries:
-            entry.configure(
-                state="disabled" if running else "normal"
-            )
-
-        self.start_button.configure(
-            state="disabled" if running else "normal"
-        )
-
-        self.stop_button.configure(
-            state="normal" if running else "disabled"
-        )
+        root.protocol("WM_DELETE_WINDOW", self.close)
+        root.after(100, self.poll_messages)
 
     def start(self):
         if self.worker and self.worker.is_alive():
             return
 
-        try:
-            if not self.url or not self.context:
-                raise ValueError("접속 설정을 확인하세요.")
-
-            device_id = self.device_id.get().strip()
-
-            if not device_id or len(device_id) > 128:
-                raise ValueError("PC ID를 확인하세요.")
-
-            if not all(
-                c.isascii() and (c.isalnum() or c in "-_")
-                for c in device_id
-            ):
-                raise ValueError("잘못된 PC ID입니다.")
-
-            device_uuid = str(UUID(self.device_uuid.get()))
-            revision = int(self.revision.get())
-            token = self.token.get().strip()
-
-            if revision < 1 or not token or len(token) > 128:
-                raise ValueError("등록 정보 또는 토큰을 확인하세요.")
-
-        except ValueError as exc:
-            messagebox.showerror("연결 오류", str(exc))
-            return
-
         approved = messagebox.askyesno(
             "화면 공유 승인",
-            f"{self.url}\n\n"
-            "현재 화면을 관리 PC에 전송하시겠습니까?",
+            "관리 서버에 현재 화면을 공유하시겠습니까?\n\n"
+            f"서버: {self.url}\n\n"
+            "공유 중지 버튼으로 언제든 종료할 수 있습니다.",
+            parent=self.root,
         )
 
         if not approved:
             return
 
-        self.token.set("")
         self.stop_event.clear()
-        self.frame_count.set("0")
-        self.status.set("관리 서버 연결 중")
-        self.controls(True)
+
+        self.start_button.configure(state="disabled")
+        self.stop_button.configure(state="normal")
+
+        self.status.set("관리자 인증 요청 대기 중")
+        self.frame_count.set("전송 화면: 0장")
 
         self.worker = threading.Thread(
             target=self.share,
-            args=(device_id, device_uuid, revision, token),
             daemon=True,
         )
 
         self.worker.start()
 
-    def share(self, device_id, device_uuid, revision, token):
-        headers = {
-            "Authorization": f"Bearer {token}",
-            "X-Device-UUID": device_uuid,
-            "X-Device-Revision": str(revision),
-            "Content-Type": "image/jpeg",
-        }
-
+    def share(self):
+        headers = {}
+        session = None
         count = 0
-        result = "화면 공유 중지됨"
 
         try:
             with httpx.Client(
@@ -264,83 +267,198 @@ class MonitorAgentGUI:
                 follow_redirects=False,
             ) as client:
 
-                health = client.get(f"{self.url}/health")
-                health.raise_for_status()
+                while not self.stop_event.is_set():
+                    session = authenticate(
+                        client,
+                        self.url,
+                        self.device_uuid,
+                        self.identity,
+                    )
 
-                if health.json().get("service") != "InstallONE Monitoring":
-                    raise RuntimeError("Unexpected server.")
+                    if session is not None:
+                        break
+
+                    self.stop_event.wait(2)
+
+                if self.stop_event.is_set():
+                    return
+
+                headers = {
+                    "Authorization": (
+                        f"Bearer {session['token']}"
+                    ),
+                    "X-Device-UUID": self.device_uuid,
+                    "X-Device-Revision": str(
+                        session["revision"]
+                    ),
+                    "Content-Type": "image/jpeg",
+                }
+
+                endpoint = (
+                    f"{self.url}/frame/"
+                    f"{session['device_id']}"
+                )
+
+                self.messages.put((
+                    "status",
+                    "화면 공유 중",
+                ))
 
                 while not self.stop_event.is_set():
-                    data = capture_screen()
+                    image = capture_screen()
 
                     if self.stop_event.is_set():
                         break
 
-                    if len(data) > 300_000:
-                        self.stop_event.wait(2)
-                        continue
+                    if len(image) > 300000:
+                        raise ValueError(
+                            "Frame exceeds size limit."
+                        )
 
                     response = client.post(
-                        f"{self.url}/frame/{device_id}",
+                        endpoint,
+                        content=image,
                         headers=headers,
-                        content=data,
                     )
 
                     if response.status_code in (401, 403):
-                        result = "연결 권한 만료 또는 해제"
+                        self.messages.put((
+                            "status",
+                            "관리자에 의해 공유가 종료되었습니다.",
+                        ))
                         break
 
-                    if response.status_code != 200:
-                        result = (
-                            f"전송 실패: HTTP {response.status_code}"
-                        )
-                        break
+                    response.raise_for_status()
 
                     count += 1
 
-                    self.root.after(
-                        0, self.frame_count.set, str(count)
-                    )
-
-                    self.root.after(
-                        0, self.status.set, "화면 공유 중"
-                    )
+                    self.messages.put((
+                        "count",
+                        f"전송 화면: {count}장",
+                    ))
 
                     self.stop_event.wait(2)
 
-        except httpx.HTTPError:
-            result = "서버 연결 또는 TLS 인증 오류"
+        except httpx.HTTPStatusError as exc:
+            self.messages.put((
+                "status",
+                f"서버 요청 실패: {exc.response.status_code}",
+            ))
 
-        except Exception as exc:
-            result = f"공유 중단: {type(exc).__name__}"
+        except httpx.RequestError:
+            self.messages.put((
+                "status",
+                "관리 서버 연결 또는 인증서 확인 실패",
+            ))
+
+        except Exception:
+            self.messages.put((
+                "status",
+                "장치 인증 또는 화면 공유 실패",
+            ))
 
         finally:
+            if session is not None:
+                try:
+                    stop_headers = {
+                        "Authorization": (
+                            f"Bearer {session['token']}"
+                        ),
+                        "X-Device-UUID": self.device_uuid,
+                        "X-Device-Revision": str(
+                            session["revision"]
+                        ),
+                    }
+
+                    with httpx.Client(
+                        verify=self.context,
+                        timeout=3.0,
+                        trust_env=False,
+                        follow_redirects=False,
+                    ) as stop_client:
+                        stop_client.post(
+                            f"{self.url}/session/"
+                            f"{session['device_id']}/stop",
+                            headers=stop_headers,
+                        )
+
+                    stop_headers.clear()
+
+                except httpx.HTTPError:
+                    pass
+
             headers.clear()
-            token = None
 
-            self.root.after(0, self.finished, result)
+            if session is not None:
+                session.clear()
 
-    def finished(self, result):
-        self.status.set(result)
-        self.controls(False)
-
-        if self.closing:
-            self.root.destroy()
+            self.messages.put(("finished", None))
 
     def stop(self):
         self.stop_event.set()
-        self.status.set("공유 중지 요청 중")
+        self.status.set("화면 공유 중지 중")
+        self.stop_button.configure(state="disabled")
+
+    def poll_messages(self):
+        try:
+            while True:
+                kind, value = self.messages.get_nowait()
+
+                if kind == "status":
+                    self.status.set(value)
+
+                elif kind == "count":
+                    self.frame_count.set(value)
+
+                elif kind == "finished":
+                    if self.stop_event.is_set():
+                        self.status.set("화면 공유 중지됨")
+
+                    self.start_button.configure(
+                        state="normal"
+                    )
+                    self.stop_button.configure(
+                        state="disabled"
+                    )
+
+        except queue.Empty:
+            pass
+
+        if self.closing:
+            if not self.worker or not self.worker.is_alive():
+                self.root.destroy()
+                return
+
+        self.root.after(100, self.poll_messages)
 
     def close(self):
         self.closing = True
+        self.stop_event.set()
 
-        if self.worker and self.worker.is_alive():
-            self.stop()
-        else:
-            self.root.destroy()
+        self.start_button.configure(state="disabled")
+        self.stop_button.configure(state="disabled")
+
+
+def main():
+    root = tk.Tk()
+
+    try:
+        MonitorAgentGUI(root)
+    except Exception:
+        root.withdraw()
+
+        messagebox.showerror(
+            "InstallONE",
+            "장치 설정을 불러올 수 없습니다.\n"
+            "PC 준비 및 장치 등록 상태를 확인하세요.",
+            parent=root,
+        )
+
+        root.destroy()
+        return
+
+    root.mainloop()
 
 
 if __name__ == "__main__":
-    root = tk.Tk()
-    MonitorAgentGUI(root)
-    root.mainloop()
+    main()

@@ -33,7 +33,6 @@ class MonitorDesktopTests(unittest.TestCase):
         mock('prepare_startup')
         mock('private_directory')
         self.certificate = mock('ensure_monitor_certificate')
-        self.kit = mock('build_monitor_agent_kit')
         self.server = Mock()
         self.build = mock('build_server', return_value=(self.server, 'http://127.0.0.1:8765/'))
         self.network = self.stack.enter_context(patch.object(desktop.socket, 'socket'))
@@ -156,63 +155,28 @@ class MonitorDesktopTests(unittest.TestCase):
     def test_running_disables_monitor_controls(self):
         self.app.controls(True)
         self.assertEqual(str(self.app.monitor_check['state']), 'disabled')
-        self.assertEqual(str(self.app.monitor_export['state']), 'disabled')
-        self.real()
-        self.app.thread = Mock()
-        self.app.thread.is_alive.return_value = True
-        self.app.export_monitor_agent()
-        self.kit.assert_not_called()
-        self.save.assert_not_called()
+        self.assertFalse(
+            hasattr(self.app, "export_monitor_agent")
+        )
 
     def test_stopped_enables_monitor_controls(self):
         self.app.controls(True)
         self.app.controls(False)
         self.assertEqual(str(self.app.monitor_check['state']), 'normal')
-        self.assertEqual(str(self.app.monitor_export['state']), 'normal')
 
-    def test_mock_export_blocked(self):
-        self.app.export_monitor_agent()
-        self.info.assert_called_once()
-        self.confirm.assert_not_called()
-        self.kit.assert_not_called()
+    def test_legacy_export_removed(self):
+        self.assertFalse(
+            hasattr(self.app, "monitor_export")
+        )
+        self.assertFalse(
+            hasattr(self.app, "export_monitor_agent")
+        )
 
-    def test_export_consent_cancelled(self):
-        self.real()
-        self.confirm.return_value = False
-        self.app.export_monitor_agent()
-        self.save.assert_not_called()
-        self.kit.assert_not_called()
 
-    def test_export_path_cancelled(self):
-        self.real()
-        self.save.return_value = ''
-        self.app.export_monitor_agent()
-        self.kit.assert_not_called()
 
-    def test_export_saves_zip(self):
-        self.real()
-        destination = self.path / 'agent.zip'
-        self.save.return_value = str(destination)
-        buffer = io.BytesIO()
-        with zipfile.ZipFile(buffer, 'w') as archive:
-            archive.writestr('README.txt', 'fixture')
-        self.kit.return_value = buffer.getvalue()
-        self.app.export_monitor_agent()
-        self.kit.assert_called_once_with('192.168.120.1')
-        self.assertEqual(destination.read_bytes(), buffer.getvalue())
-        self.info.assert_called_once()
-        self.error.assert_not_called()
 
-    def test_export_failure_shows_error(self):
-        self.real()
-        destination = self.path / 'agent.zip'
-        self.save.return_value = str(destination)
-        self.kit.side_effect = ValueError('ZIP fixture error')
-        self.app.export_monitor_agent()
-        self.assertFalse(destination.exists())
-        self.error.assert_called_once()
-        self.assertIn('ZIP fixture error', self.error.call_args.args[1])
-        self.info.assert_not_called()
+
+
 
 
 if __name__ == '__main__':

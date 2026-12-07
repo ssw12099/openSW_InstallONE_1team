@@ -26,7 +26,6 @@ from installone.monitor_preferences import (
 )
 from installone.monitor_deploy import (
     ensure_monitor_certificate,
-    build_monitor_agent_kit,
 )
 
 CONFIG = ROOT / 'runtime/launcher.json'
@@ -186,12 +185,6 @@ class Desktop:
             wraplength=650,
         ).pack(anchor='w', pady=4)
 
-        self.monitor_export = ttk.Button(
-            monitor_frame,
-            text='모니터링 에이전트 ZIP 저장',
-            command=self.export_monitor_agent,
-        )
-        self.monitor_export.pack(anchor='w')
         self.modes.bind('<<ComboboxSelected>>', lambda _: self.db.set('runtime/ssh.sqlite3' if self.mode.get() == '실제 운영' else 'runtime/mock.sqlite3'))
         ttk.Label(frame, text='사용할 기록 파일 (실습실·PC·작업·채팅)', font=('맑은 고딕', 10, 'bold')).pack(anchor='w', pady=(18, 5))
         ttk.Label(frame, textvariable=self.db, wraplength=590).pack(anchor='w')
@@ -348,61 +341,12 @@ class Desktop:
         self.monitor_check.configure(
             state='disabled' if running else 'normal'
         )
-        self.monitor_export.configure(
-            state='disabled' if running else 'normal'
-        )
         self.choose.configure(state='disabled' if running else 'normal')
         self.start_button.configure(state='disabled' if running else 'normal')
         self.stop_button.configure(state='normal' if running else 'disabled')
         for button in self.offline_buttons:
             button.configure(state='disabled' if running else 'normal')
 
-    def export_monitor_agent(self):
-        if self.mode.get() != '실제 운영':
-            messagebox.showinfo(
-                '실제 운영 선택',
-                '승인된 VM 테스트는 실제 운영 모드에서 준비하세요.',
-                parent=self.root,
-            )
-            return
-
-        if self.thread and self.thread.is_alive():
-            return
-
-        if not messagebox.askyesno(
-            'VM 모니터링 준비',
-            '승인된 테스트 VM에만 에이전트를 전달할까요?',
-            parent=self.root,
-        ):
-            return
-
-        destination = filedialog.asksaveasfilename(
-            parent=self.root,
-            title='모니터링 에이전트 ZIP 저장',
-            initialfile='InstallONE-Monitor-Agent.zip',
-            defaultextension='.zip',
-            filetypes=[('ZIP 파일', '*.zip')],
-        )
-
-        if not destination:
-            return
-
-        try:
-            data = build_monitor_agent_kit(self.selected_monitor_host())
-            Path(destination).write_bytes(data)
-
-            messagebox.showinfo(
-                '에이전트 저장 완료',
-                '승인된 테스트 VM에 ZIP을 전달하세요.\n'
-                '개인키와 세션 토큰은 포함되지 않습니다.',
-                parent=self.root,
-            )
-        except Exception as exc:
-            messagebox.showerror(
-                '에이전트 저장 실패',
-                str(exc),
-                parent=self.root,
-            )
 
     def start(self):
         if self.thread and self.thread.is_alive():

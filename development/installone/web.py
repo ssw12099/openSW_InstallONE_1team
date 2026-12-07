@@ -463,6 +463,9 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None, *, 
         return [
             {
                 **device,
+                'monitor_public_key': credentials.get(
+                    device.get('credential_id'), {}
+                ).get('monitor_public_key'),
                 'approved_test_vm': (
                     device.get('approved_test_vm') is True
                     and device.get('credential_id') ==
@@ -484,6 +487,7 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None, *, 
         authorize=lambda request: auth.authenticated(
             request.cookies.get(auth.COOKIE)
         ),
+        allow_manual=False,
         operator_key_for=lambda request: auth.session_key(
             request.cookies.get(auth.COOKIE, '')
         ),

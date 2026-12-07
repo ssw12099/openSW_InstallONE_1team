@@ -1,3 +1,4 @@
+import base64
 """HTTPS receiver for approved InstallONE monitoring sessions."""
 
 import asyncio
@@ -28,6 +29,8 @@ def create_receiver_app(
     *,
     shared_lock=None,
     enforce_source_ip=False,
+    monitor_manager=None,
+    uuid_lookup=None,
 ):
     lock = shared_lock if shared_lock is not None else RLock()
 
@@ -48,6 +51,123 @@ def create_receiver_app(
             },
         )
 
+    def pairing_device(device_id, request):
+        if monitor_manager is None or device_lookup is None:
+            return None
+
+        device = device_lookup(device_id)
+
+        if device is None and uuid_lookup is not None:
+            device = uuid_lookup(device_id)
+
+        if (
+            device is None
+            or device.get("approved_test_vm") is not True
+        ):
+            return None
+
+        if enforce_source_ip and (
+            request.client is None
+            or request.client.host != device.get("host")
+        ):
+            return None
+
+        return device
+
+    @app.get("/pairing/{device_id}")
+    def get_pairing(device_id: str, request: Request):
+        if monitor_manager is None:
+            return response({"detail": "Disabled."}, 503)
+
+        with lock:
+            device = pairing_device(device_id, request)
+
+            if device is None:
+                return response({"detail": "Forbidden."}, 403)
+
+            challenge = monitor_manager.pending_challenge(device)
+
+            if challenge is None:
+                return response(
+                    {"detail": "No pending request."}, 404
+                )
+
+            return response({
+                "device_id": challenge.device_id,
+                "device_uuid": challenge.device_uuid,
+                "revision": challenge.revision,
+                "payload": base64.b64encode(
+                    challenge.payload()
+                ).decode("ascii"),
+            })
+
+    @app.post("/pairing/{device_id}")
+    async def complete_pairing(
+        device_id: str, request: Request
+    ):
+        if monitor_manager is None:
+            return response({"detail": "Disabled."}, 503)
+
+        try:
+            import asyncio
+            import json
+
+            async def read_body():
+                data = bytearray()
+
+                async for chunk in request.stream():
+                    if len(data) + len(chunk) > 1024:
+                        raise ValueError("Request too large.")
+                    data.extend(chunk)
+
+                return json.loads(data)
+
+            body = await asyncio.wait_for(
+                read_body(), timeout=5
+            )
+
+            if (
+                not isinstance(body, dict)
+                or body.get("approved") is not True
+                or not isinstance(body.get("signature"), str)
+                or len(body["signature"]) != 88
+            ):
+                raise ValueError("Invalid request.")
+
+            signature = base64.b64decode(
+                body["signature"], validate=True
+            )
+
+            if len(signature) != 64:
+                raise ValueError("Invalid signature.")
+
+        except (ValueError, TimeoutError):
+            return response(
+                {"detail": "Invalid request."}, 400
+            )
+
+        with lock:
+            device = pairing_device(device_id, request)
+
+            if device is None:
+                return response({"detail": "Forbidden."}, 403)
+
+            try:
+                token = monitor_manager.complete_pairing(
+                    device, signature
+                )
+            except (PermissionError, ValueError):
+                return response(
+                    {"detail": "Authentication failed."}, 403
+                )
+
+            return response({
+                "device_id": device["id"],
+                "device_uuid": device["device_uuid"],
+                "revision": device["revision"],
+                "token": token,
+            })
+
     def authorized_device(device_id, token, request):
         device = device_lookup(device_id)
 
@@ -65,6 +185,44 @@ def create_receiver_app(
             return None
 
         return device
+
+    @app.post("/session/{device_id}/stop")
+    def stop_session(device_id: str, request: Request):
+        if monitor_manager is None:
+            return response({"detail": "Disabled."}, 503)
+
+        authorization = request.headers.get(
+            "Authorization", ""
+        )
+
+        if not authorization.startswith("Bearer "):
+            return response({"detail": "Forbidden."}, 403)
+
+        token = authorization[7:]
+
+        with lock:
+            device = authorized_device(
+                device_id, token, request
+            )
+
+            if device is None:
+                return response(
+                    {"detail": "Forbidden."}, 403
+                )
+
+            if (
+                request.headers.get("X-Device-UUID")
+                != device["device_uuid"]
+                or request.headers.get("X-Device-Revision")
+                != str(device["revision"])
+            ):
+                return response(
+                    {"detail": "Forbidden."}, 403
+                )
+
+            monitor_manager.stop(device["id"])
+
+        return response({"status": "stopped"})
 
     @app.get("/health")
     def health():
@@ -206,6 +364,8 @@ def build_receiver(
     monitor_auth=None,
     device_lookup=None,
     shared_lock=None,
+    monitor_manager=None,
+    uuid_lookup=None,
 ):
     address = validate_local_monitor_host(host)
 
@@ -223,6 +383,8 @@ def build_receiver(
         device_lookup,
         shared_lock=shared_lock,
         enforce_source_ip=True,
+        monitor_manager=monitor_manager,
+        uuid_lookup=uuid_lookup,
     )
 
     config = uvicorn.Config(

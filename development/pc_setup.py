@@ -15,6 +15,16 @@ from pydantic import Field, field_validator
 from installone.onboarding import Enrollment, SetupInput, key_fingerprint
 from installone.security import private_directory
 from installone.settings import ASSETS
+from installone.monitor_identity import (
+    create_identity,
+    public_identity,
+)
+from installone.monitor_install import (
+    validate_bundle,
+    install_monitor_agent,
+    find_installed_agent,
+    create_monitor_shortcut,
+)
 
 
 class KitConfig(SetupInput):
@@ -54,6 +64,8 @@ def powershell_environment():
 class Preparation:
     def __init__(self, root, config, folder):
         self.root, self.config = root, config
+        self.package_folder = Path(folder)
+        self.monitor_agent = None
         self.running = False
         self.messages = queue.Queue()
         self.seat = tk.StringVar(value='1')
@@ -84,6 +96,14 @@ class Preparation:
         ttk.Label(frame, textvariable=self.folder, wraplength=660).pack(anchor='w')
         self.start = ttk.Button(frame, text='변경 내용을 확인하고 준비 시작', command=self.run)
         self.start.pack(anchor='w', pady=12)
+
+        self.monitor_button = ttk.Button(
+            frame,
+            text='화면 공유 프로그램 열기',
+            command=self.open_monitor,
+            state='disabled',
+        )
+        self.monitor_button.pack(anchor='w', pady=(0, 8))
         self.progress = ttk.Progressbar(frame, mode='indeterminate')
         self.progress.pack(fill='x')
         self.result = tk.StringVar(value='준비 전')
@@ -104,7 +124,38 @@ class Preparation:
         self.log.pack(side='left', fill='both', expand=True)
         frame.bind('<Configure>', lambda event: self.detail_label.configure(wraplength=max(200, event.width - 44)))
         root.protocol('WM_DELETE_WINDOW', self.close)
+        self.restore_monitor()
         root.after(150, self.poll)
+
+    def restore_monitor(self):
+        if self.config['mode'] != 'prepare':
+            return
+        try:
+            self.monitor_agent = find_installed_agent(self.config['controller_ip'])
+            if self.monitor_agent is not None:
+                self.monitor_button.configure(state='normal')
+                try:
+                    create_monitor_shortcut(self.monitor_agent)
+                except (OSError, subprocess.SubprocessError) as exc:
+                    self.messages.put(('line', f'바로가기 생성 실패: {exc}'))
+        except (OSError, ValueError, KeyError) as exc:
+            self.messages.put(('line', f'기존 화면 공유 프로그램 확인 실패: {exc}'))
+
+    def open_monitor(self):
+        if self.running or self.monitor_agent is None:
+            return
+
+        try:
+            subprocess.Popen(
+                [str(self.monitor_agent)],
+                cwd=self.monitor_agent.parent,
+            )
+        except OSError as exc:
+            messagebox.showerror(
+                'Monitoring agent',
+                str(exc),
+                parent=self.root,
+            )
 
     def choose(self):
         chosen = filedialog.askdirectory(parent=self.root, initialdir=self.folder.get())
@@ -118,6 +169,24 @@ class Preparation:
             seat = int(self.seat.get())
             output = Path(self.folder.get()).resolve(strict=True)
             script = preparation_script(self.config, seat, output)
+
+            include_monitor = (
+                self.config['mode'] == 'prepare'
+                and validate_bundle(
+                    self.package_folder,
+                    self.config['controller_ip'],
+                )
+            )
+
+            if include_monitor:
+                destination = (
+                    Path(os.environ['LOCALAPPDATA'])
+                    / 'InstallONE-Monitor'
+                )
+                if destination.exists():
+                    raise ValueError(
+                        'Monitoring agent already installed.'
+                    )
         except (ValueError, OSError) as exc:
             messagebox.showerror('입력 확인', str(exc), parent=self.root)
             return
@@ -126,7 +195,16 @@ class Preparation:
                    if self.config['mode'] == 'prepare' else '')
         if not messagebox.askyesno('PC 설정 변경 승인', f'{seat}번 PC의 {action}.\n관리 PC: {self.config["controller_ip"]}{changes}\n학교 또는 VM 관리자의 승인을 받았고 표시된 공개키가 맞는지 확인했나요?\n진행 중에는 창을 닫을 수 없습니다.', parent=self.root):
             return
+        if include_monitor and not messagebox.askyesno(
+            'Monitoring agent installation',
+            'Install the screen sharing agent?\n'
+            'Screen capture will not start automatically.',
+            parent=self.root,
+        ):
+            return
+
         self.running = True
+        self.monitor_button.configure(state='disabled')
         self.result.set('연결 준비 중…')
         self.detail.set('완료될 때까지 창을 닫지 마세요.')
         self.result_label.configure(style='SetupResult.TLabel')
@@ -159,6 +237,85 @@ class Preparation:
                         raise ValueError(failure or '준비 도구가 중단되었습니다. 아래 진행 기록에서 원인을 확인하세요. 이미 변경한 Windows 설정은 자동 복원되지 않습니다.')
                     record = output / f'pc-{seat}.json'
                     Enrollment.model_validate_json(record.read_text(encoding='utf-8-sig'))
+
+                    if include_monitor:
+                        try:
+                            agent = install_monitor_agent(
+                                self.package_folder,
+                                self.config['controller_ip'],
+                            )
+                            import json
+
+                            identity = create_identity(
+                                agent.parent / 'identity'
+                            )
+
+                            receipt = json.loads(
+                                record.read_text(
+                                    encoding='utf-8-sig'
+                                )
+                            )
+
+                            receipt['monitor_public_key'] = (
+                                public_identity(identity)
+                            )
+
+                            Enrollment.model_validate(receipt)
+
+                            from uuid import UUID
+
+                            device_uuid = str(
+                                UUID(receipt['device_uuid'])
+                            )
+
+                            device_config = (
+                                agent.parent / 'identity' / 'device.json'
+                            )
+
+                            with device_config.open(
+                                'x', encoding='utf-8'
+                            ) as stream:
+                                json.dump(
+                                    {'device_uuid': device_uuid},
+                                    stream,
+                                )
+
+                            from installone.security import protect_tree
+
+                            protect_tree(device_config.parent)
+
+                            temporary = record.with_suffix(
+                                '.monitor.tmp'
+                            )
+
+                            try:
+                                with temporary.open(
+                                    'x', encoding='utf-8'
+                                ) as stream:
+                                    json.dump(
+                                        receipt,
+                                        stream,
+                                        ensure_ascii=False,
+                                        indent=2,
+                                    )
+
+                                temporary.replace(record)
+
+                            finally:
+                                temporary.unlink(
+                                    missing_ok=True
+                                )
+
+                            self.messages.put(('monitor', agent))
+                            try:
+                                create_monitor_shortcut(agent)
+                            except (OSError, subprocess.SubprocessError) as exc:
+                                self.messages.put(('line', f'바로가기 생성 실패: {exc}'))
+                        except Exception as exc:
+                            self.messages.put((
+                                'line',
+                                f'Monitoring installation failed: {exc}',
+                            ))
                     self.messages.put(('done', f'준비 완료: {record}\n이 파일을 관리 PC의 PC 연결 화면에서 등록하세요.'))
             except Exception as exc:
                 self.messages.put(('error', str(exc)))
@@ -172,8 +329,14 @@ class Preparation:
                 self.log.insert('end', message.rstrip() + '\n', 'error' if message.startswith('준비를 마치지 못했습니다: ') else '')
                 self.log.see('end')
                 self.log.configure(state='disabled')
+            if kind == 'monitor':
+                self.monitor_agent = message
+                self.monitor_button.configure(state='normal')
+
             if kind in ('done', 'error'):
                 self.running = False
+                if self.monitor_agent is not None:
+                    self.monitor_button.configure(state='normal')
                 self.progress.stop()
                 for widget in (self.number, self.select, self.start):
                     widget.configure(state='normal')

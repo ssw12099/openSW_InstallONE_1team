@@ -21,6 +21,7 @@ class MonitorSession:
     token_hash: str
     expires_at: float
     operator_key: str | None = None
+    monitor_public_key: str | None = None
 
 
 class MonitoringAuth:
@@ -53,6 +54,9 @@ class MonitoringAuth:
             device.get("approved_test_vm") is True
             and session.device_uuid == device["device_uuid"]
             and session.revision == device["revision"]
+            and session.monitor_public_key == device.get(
+                "monitor_public_key"
+            )
             and self._operator_valid(session.operator_key)
         )
 
@@ -91,6 +95,9 @@ class MonitoringAuth:
                 token_hash=self._hash(token),
                 expires_at=monotonic() + TOKEN_LIFETIME,
                 operator_key=operator_key,
+                monitor_public_key=device.get(
+                    "monitor_public_key"
+                ),
             )
 
             return token

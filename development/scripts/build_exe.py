@@ -27,6 +27,11 @@ def archive_folder(folder, destination, prefix=''):
 
 
 def build_executables():
+    from build_monitor_agent import build_monitor_agent
+
+    monitor_agent = build_monitor_agent()
+    print(f"Monitoring agent ready: {monitor_agent}")
+
     if sys.platform != 'win32':
         raise ValueError('Windows에서 EXE를 빌드하세요.')
     if not (ROOT / 'frontend/dist/index.html').is_file():
@@ -55,6 +60,7 @@ def build_executables():
                     '--add-data', f'{ROOT / "scripts/launch_tools.ps1"}:scripts',
                     '--add-data', f'{ROOT / "scripts/monitor_agent.py"}:scripts',
                    '--add-data', f'{ROOT / "scripts/monitor_capture.py"}:scripts',
+                   '--add-data', f'{monitor_agent}:.',
                    '--add-data', f'{template}:.', str(ROOT / 'desktop.py')], check=True, cwd=ROOT)
     application = work / 'dist/InstallONE'
     for name in ('OPERATIONS.md', 'VM_TEST.md', 'MONITORING.md'):

@@ -129,7 +129,7 @@ class MaintenanceTests(unittest.TestCase):
                      'requirements.lock.txt', '.env.example', 'README.md', 'OPERATIONS.md', 'VM_TEST.md', 'MONITORING.md',
                      'installone/__init__.py', 'scripts/prepare_pc.ps1', 'scripts/python_task.ps1',
                      'assets/installone.ico', 'assets/pc-setup.ico',
-                     'scripts/winget_task.ps1', 'scripts/launch_tools.ps1', 'scripts/monitor_agent.py', 'scripts/monitor_capture.py', 'frontend/package-lock.json', 'frontend/dist/index.html'):
+                     'scripts/winget_task.ps1', 'scripts/launch_tools.ps1', 'scripts/monitor_agent.py', 'scripts/monitor_capture.py', 'scripts/monitor_agent_gui.py', 'scripts/build_monitor_agent.py', 'frontend/package-lock.json', 'frontend/dist/index.html'):
             path = self.root / name
             path.parent.mkdir(exist_ok=True, parents=True)
             path.write_text('fixture')
@@ -148,5 +148,7 @@ class MaintenanceTests(unittest.TestCase):
             self.assertIn('InstallONE/MONITORING.md', names)
             self.assertIn('InstallONE/scripts/monitor_agent.py', names)
             self.assertIn('InstallONE/scripts/monitor_capture.py', names)
+            self.assertIn('InstallONE/scripts/monitor_agent_gui.py', names)
+            self.assertIn('InstallONE/scripts/build_monitor_agent.py', names)
             self.assertFalse(any(name.endswith('/monitor-key.pem') for name in names))
             self.assertFalse(any(name.endswith('/monitor-cert.pem') for name in names))

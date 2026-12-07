@@ -6,7 +6,6 @@ import {
   Minimize2,
   Play,
   Square,
-  Copy,
   X,
   ShieldCheck,
 } from 'lucide-react';
@@ -19,23 +18,6 @@ const STATUS_LABELS = {
   unauthorized: '권한 없음',
   error: '수신 오류',
 };
-
-function psQuote(value) {
-  return "'" + String(value).replace(/'/g, "''") + "'";
-}
-
-function agentCommand(session) {
-  return [
-    '# 신규 에이전트 압축을 해제한 폴더에서 실행하세요.',
-    [
-      '.\\.venv\\Scripts\\python.exe monitor_agent.py',
-      '--device-id ' + psQuote(session.device_id),
-      '--device-uuid ' + psQuote(session.device_uuid),
-      '--revision ' + psQuote(session.revision),
-      '--cert monitor-cert.pem',
-    ].join(' '),
-  ].join('\n');
-}
 
 function Screen({
   device,
@@ -128,13 +110,13 @@ function Screen({
         <button
           type="button"
           className="secondary-button monitor-start-button"
-          disabled={!enabled || !approved || busy}
+          disabled={!enabled || !approved || busy || status === 'connected'}
           onClick={() => onStart(device)}
         >
           <Play size={14} />
           {status === 'connected'
-            ? '토큰 재발급'
-            : '모니터링 시작'}
+            ? '화면 수신 중'
+            : '화면 공유 요청'}
         </button>
 
         <button
@@ -157,15 +139,11 @@ function Screen({
   );
 }
 
+
 function SessionPanel({ session, onClose }) {
   const [remaining, setRemaining] = useState(
-    Math.max(
-      0,
-      session.expires_in
-    )
+    session.expires_in
   );
-
-  const [notice, setNotice] = useState('');
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -182,38 +160,14 @@ function SessionPanel({ session, onClose }) {
     return () => clearInterval(timer);
   }, [session.expiresAt]);
 
-  const expired = remaining <= 0;
-
-  const minutes = String(
-    Math.floor(remaining / 60)
-  ).padStart(2, '0');
-
-  const seconds = String(
-    remaining % 60
-  ).padStart(2, '0');
-
-  async function copyText(value, label) {
-    try {
-      await navigator.clipboard.writeText(value);
-      setNotice(`${label} 복사 완료`);
-    } catch {
-      setNotice('복사 실패: 내용을 직접 선택해 복사하세요.');
-    }
-  }
-
   return (
-    <div
-      className="panel monitor-session-panel"
-      aria-labelledby="monitor-session-title"
-    >
+    <div className="panel monitor-session-panel">
       <div className="monitor-session-heading">
         <div>
-          <h3 id="monitor-session-title">
+          <h3>
             <ShieldCheck size={20} />
-            {String(session.seat).padStart(2, '0')}
-            번 PC 연결 준비
+            {session.seat}번 PC 화면 공유 요청
           </h3>
-
           <p className="muted">{session.host}</p>
         </div>
 
@@ -221,85 +175,21 @@ function SessionPanel({ session, onClose }) {
           type="button"
           className="secondary-button"
           onClick={onClose}
-          aria-label="연결 준비 패널 닫기"
+          aria-label="닫기"
         >
           <X size={18} />
         </button>
       </div>
 
       <div className="monitor-session-expiry">
-        {expired
-          ? '토큰 만료 · 새 토큰을 발급하세요.'
-          : `토큰 남은 유효시간: ${minutes}:${seconds}`}
-      </div>
-
-      <div className="monitor-session-field">
-        <div className="monitor-field-heading">
-          <strong>1. 에이전트 실행 명령어</strong>
-
-          <button
-            type="button"
-            className="secondary-button"
-            disabled={expired}
-            onClick={() =>
-              copyText(agentCommand(session), '실행 명령어')
-            }
-          >
-            <Copy size={14} />
-            복사
-          </button>
-        </div>
-
-        <textarea
-          className="monitor-command"
-          value={agentCommand(session)}
-          readOnly
-          rows={5}
-          spellCheck={false}
-          aria-label="에이전트 실행 명령어"
-        />
-      </div>
-
-      <div className="monitor-session-field">
-        <div className="monitor-field-heading">
-          <strong>2. 화면 전송 인증 토큰</strong>
-
-          <button
-            type="button"
-            className="secondary-button"
-            disabled={expired}
-            onClick={() =>
-              copyText(session.token, '인증 토큰')
-            }
-          >
-            <Copy size={14} />
-            토큰 복사
-          </button>
-        </div>
-
-        <input
-          className="monitor-token"
-          type="password"
-          value={expired ? '' : session.token}
-          readOnly
-          autoComplete="off"
-          aria-label="화면 전송 인증 토큰"
-        />
+        {remaining > 0
+          ? `\uC2B9\uC778 \uB300\uAE30: ${remaining}\uCD08`
+          : '\uC694\uCCAD \uB9CC\uB8CC'}
       </div>
 
       <div className="soft-note">
-        대상 PC에서 신규 에이전트 폴더를 열고 PowerShell에서 실행 명령어를 입력하세요.
-        해당 폴더의 가상환경과 인증서를 사용하고, 화면 공유 동의에 y를 입력한 뒤
-        인증 토큰을 붙여넣으세요.
-        토큰을 다른 PC와 공유하지 마세요.
-        이 패널을 닫아도 화면 전송은 종료되지 않습니다.
+        {'\uB300\uC0C1 PC\uC5D0\uC11C InstallONE \uD654\uBA74 \uACF5\uC720 \uD504\uB85C\uADF8\uB7A8\uC744 \uC2E4\uD589\uD558\uACE0 \uACF5\uC720\uB97C \uC2B9\uC778\uD558\uC138\uC694.'}
       </div>
-
-      {notice && (
-        <p className="monitor-copy-notice" role="status">
-          {notice}
-        </p>
-      )}
     </div>
   );
 }
@@ -408,6 +298,7 @@ export default function Monitoring({
   const visibleSession =
     enabled &&
     session &&
+    records.get(session.device_id)?.status !== 'connected' &&
     devices.some(
       device =>
         device.id === session.device_id &&
@@ -429,7 +320,7 @@ export default function Monitoring({
       `${device.seat}번 PC의 화면 모니터링을 준비합니다.\n\n` +
       '승인된 테스트 PC이며 화면 공유에 대한 동의를 ' +
       '확인했습니까?\n\n' +
-      '기존 토큰이 있다면 새 토큰으로 교체됩니다.'
+      '대상 PC의 화면 공유 승인이 필요합니다.'
     );
 
     if (!approved) return;
@@ -441,19 +332,22 @@ export default function Monitoring({
 
     try {
       const result = await api(
-        `/monitoring/start/${encodeURIComponent(device.id)}`,
+        `/monitoring/pairing/${encodeURIComponent(device.id)}`,
         { approved: true }
       );
 
       setSession({
-        ...result,
+        device_id: device.id,
+        device_uuid: device.device_uuid,
+        revision: device.revision,
+        expires_in: result.expires_in,
         seat: device.seat,
         host: device.host,
         expiresAt: Date.now() + result.expires_in * 1000,
       });
 
       setNotice(
-        `${device.seat}번 PC 연결 토큰이 발급되었습니다.`
+        `${device.seat}번 PC 화면 공유를 요청했습니다.`
       );
     } catch (err) {
       setActionError(err.message);
