@@ -62,29 +62,6 @@ class APITests(unittest.TestCase):
         self.assertEqual(response.status_code, status, response.text)
         return response.json()
 
-    def test_monitor_permission_is_persistent_and_scoped_to_device(self):
-        device, other = self.catalog['devices'][:2]
-        path = '/monitoring/permission/' + device['id']
-        self.post(path, {'allowed': False, 'device_uuid': other['device_uuid']}, 409)
-        auth = self.app.state.auth
-        operator = auth.session_key(self.client.cookies.get(auth.COOKIE))
-        manager = self.app.state.monitoring
-        approved = {**device, 'approved_test_vm': True}
-        token = manager.issue(approved, operator_key=operator)
-        self.assertTrue(manager.auth.verify(approved, token))
-        self.post(path, {'allowed': False, 'device_uuid': device['device_uuid']})
-        self.assertFalse(manager.auth.verify(approved, token))
-        with self.service.store.connect() as db:
-            self.assertEqual([row[0] for row in db.execute('SELECT device_uuid FROM monitoring_blocks')],
-                             [device['device_uuid']])
-        items = self.client.get('/api/monitoring/status?lab_id=demo').json()['devices']
-        allowed = {item['device_id']: item['monitor_allowed'] for item in items}
-        self.assertFalse(allowed[device['id']])
-        self.assertTrue(allowed[other['id']])
-        self.post(path, {'allowed': True, 'device_uuid': device['device_uuid']})
-        with self.service.store.connect() as db:
-            self.assertIsNone(db.execute('SELECT device_uuid FROM monitoring_blocks').fetchone())
-
     def plan(self, text='1~4번 파이썬 준비해줘', **changes):
         return self.post('/conversations/turn', {'text': text, 'lab_id': 'demo', **changes})
 

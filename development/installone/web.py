@@ -455,7 +455,6 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None, *, 
     def monitoring_devices():
         with service().store.connect() as db:
             devices = service().store.devices(db)
-            blocked = {row[0] for row in db.execute('SELECT device_uuid FROM monitoring_blocks')}
 
         credentials = (
             settings.managed_credentials()
@@ -466,13 +465,11 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None, *, 
         return [
             {
                 **device,
-                'monitor_allowed': device['device_uuid'] not in blocked,
                 'monitor_public_key': credentials.get(
                     device.get('credential_id'), {}
                 ).get('monitor_public_key'),
                 'approved_test_vm': (
                     device.get('approved_test_vm') is True
-                    and device['device_uuid'] not in blocked
                     and device.get('credential_id') ==
                         'kit_' + device['device_uuid'].replace('-', '')
                     and device.get('credential_id') in credentials
@@ -480,25 +477,6 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None, *, 
             }
             for device in devices
         ]
-
-    class MonitorPermission(StrictModel):
-        device_uuid: str
-        allowed: bool = Field(strict=True)
-
-    @app.post('/api/monitoring/permission/{device_id}')
-    def set_monitor_permission(device_id: str, body: MonitorPermission):
-        with monitor_manager.lock:
-            with service().store.connect(write=True) as db:
-                device = next((d for d in service().store.devices(db) if d['id'] == device_id), None)
-                if device is None or device['device_uuid'] != body.device_uuid:
-                    raise Conflict('PC 등록 정보가 변경되었습니다. 목록을 새로고침하세요.')
-                if body.allowed:
-                    db.execute('DELETE FROM monitoring_blocks WHERE device_uuid=?', (body.device_uuid,))
-                else:
-                    db.execute('INSERT OR IGNORE INTO monitoring_blocks VALUES(?)', (body.device_uuid,))
-            if not body.allowed:
-                monitor_manager.stop(device_id)
-        return {'allowed': body.allowed}
 
     def monitoring_device_lookup(device_id):
         return next((d for d in monitoring_devices()

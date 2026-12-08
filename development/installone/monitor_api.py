@@ -263,7 +263,6 @@ def create_monitor_router(
                     continue
 
                 item = manager.status(device)
-                item["monitor_allowed"] = device.get("monitor_allowed", True)
 
                 item["can_request"] = bool(enabled and device.get("approved_test_vm") and manager.registered_public_key(device))
                 if not enabled:

@@ -347,15 +347,12 @@ class Desktop:
         try:
             path = self.path()
             private_directory(path.parent)
-            def remember(address, include):
+            def remember(address):
                 config = load_config()
-                if self.monitor_enabled.get() and address != self.monitor_host.get() and not include:
-                    return
-                enabled = include or self.monitor_enabled.get()
-                config.update(monitor_host=address, monitor_enabled=enabled)
+                config.update(monitor_host=address, monitor_enabled=True)
                 AccessKeyWindow.write_file(CONFIG, json.dumps(config).encode('utf-8'))
                 self.monitor_host.set(address)
-                self.monitor_enabled.set(enabled)
+                self.monitor_enabled.set(True)
 
             dialog = AccessKeyWindow(self.root, Settings(executor='ssh'), path, first_setup=first_setup, saved_address=self.monitor_host.get(), on_prepared=remember)
             self.root.wait_window(dialog)
