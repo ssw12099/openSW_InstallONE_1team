@@ -34,8 +34,9 @@ def key_status(info, device, key):
 
 
 class AccessKeyWindow(tk.Toplevel):
-    def __init__(self, parent, settings, db_path, *, first_setup=False):
+    def __init__(self, parent, settings, db_path, *, first_setup=False, saved_address="", on_prepared=None):
         super().__init__(parent)
+        self.on_prepared = on_prepared
         self.completed = False
         self.settings, self.db_path = settings, Path(db_path)
         self.info = {'keys': [], 'reports': {}, 'assignments': {}, 'revocations': {}}
@@ -49,7 +50,7 @@ class AccessKeyWindow(tk.Toplevel):
         ttk.Label(frame, text='1/2 · 연결 준비' if first_setup else '연결 준비 · 접근키 관리', font=('맑은 고딕', 17, 'bold')).pack(anchor='w')
         ttk.Label(frame, text='키는 이 Windows 관리 계정에서 관리합니다. 개인키는 이 PC에만 보관하며 내보내지 않습니다.\n'
                   '준비 ZIP에는 공개키만 포함됩니다.', wraplength=850).pack(anchor='w', pady=8)
-        self.key_id, self.previous, self.address = tk.StringVar(), tk.StringVar(), tk.StringVar()
+        self.key_id, self.previous, self.address = tk.StringVar(), tk.StringVar(), tk.StringVar(value=saved_address)
         self.purpose = tk.StringVar(value=next(iter(PURPOSES)))
         self.include_monitor = tk.BooleanVar(value=False)
         self.fingerprint, self.notice = tk.StringVar(), tk.StringVar()
@@ -77,7 +78,7 @@ class AccessKeyWindow(tk.Toplevel):
 
         ttk.Checkbutton(
             fields,
-            text='화면 모니터링 에이전트 포함',
+            text='화면 모니터링 프로그램 포함',
             variable=self.include_monitor,
         ).grid(
             row=2, column=0, columnspan=2,
@@ -145,7 +146,7 @@ class AccessKeyWindow(tk.Toplevel):
         addresses = local_addresses()
         self.addresses.configure(values=addresses)
         if self.address.get() not in addresses:
-            self.address.set('')
+            self.address.set(addresses[0] if len(addresses) == 1 else '')
         self.show_key()
 
     def show_purpose(self):
@@ -226,14 +227,6 @@ class AccessKeyWindow(tk.Toplevel):
                     '모니터링은 새 PC 준비 모드에서만 추가할 수 있습니다.'
                 )
 
-            if not messagebox.askyesno(
-                '화면 모니터링 승인',
-                'Include the screen sharing agent for an approved PC?'
-                '\nScreen capture requires separate user consent.',
-                parent=self,
-            ):
-                return
-
             monitor_host = address
 
         content = kit(
@@ -245,5 +238,7 @@ class AccessKeyWindow(tk.Toplevel):
             monitor_host=monitor_host,
         )
         self.write_file(destination, content)
+        if self.on_prepared and mode == "prepare":
+            self.on_prepared(address, monitor_host is not None)
         self.refresh()
-        self.notice.set('준비 ZIP을 저장했습니다. 대상 PC에서 실행한 뒤 결과 파일을 가져와야 적용 상태가 반영됩니다.')
+        self.notice.set(('모니터링 수신 설정은 서버 시작 시 적용됩니다. ' if monitor_host else '') + '준비 ZIP을 저장했습니다. 대상 PC에서 실행한 뒤 결과 파일을 가져와야 적용 상태가 반영됩니다.')

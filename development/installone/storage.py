@@ -58,6 +58,7 @@ class Store:
                 CREATE TABLE IF NOT EXISTS program_requests(id TEXT PRIMARY KEY, name TEXT NOT NULL,
                   note TEXT NOT NULL, state TEXT NOT NULL, created TEXT NOT NULL, profile_id TEXT);
                 -- Seat map per lab, kept apart from labs so archived_labs can still copy labs rows as-is.
+                CREATE TABLE IF NOT EXISTS monitoring_blocks(device_uuid TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS lab_layouts(lab_id TEXT PRIMARY KEY, data TEXT NOT NULL);
             ''')
             db.execute('INSERT OR IGNORE INTO profiles VALUES(?,?,1)', ('python-lab', dump(profile_data())))

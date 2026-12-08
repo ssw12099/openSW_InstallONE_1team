@@ -193,16 +193,10 @@ class Preparation:
         action = '접근권한을 회수합니다' if self.config['mode'] == 'revoke_controller' else '연결 설정을 준비합니다'
         changes = ('\n기존 SSH 설정·키·관련 방화벽을 백업하고 관리 PC 전용으로 전환합니다.\n기존 SSH 접속은 끊기며, 이전 비밀번호·키로 접속하지 못할 수 있습니다.\n학교 정책과 다른 앱 규칙은 변경하지 않습니다.'
                    if self.config['mode'] == 'prepare' else '')
+        if include_monitor:
+            changes += '\n화면 모니터링 프로그램도 설치합니다. 화면 공유는 별도 동의 후 시작됩니다.'
         if not messagebox.askyesno('PC 설정 변경 승인', f'{seat}번 PC의 {action}.\n관리 PC: {self.config["controller_ip"]}{changes}\n학교 또는 VM 관리자의 승인을 받았고 표시된 공개키가 맞는지 확인했나요?\n진행 중에는 창을 닫을 수 없습니다.', parent=self.root):
             return
-        if include_monitor and not messagebox.askyesno(
-            'Monitoring agent installation',
-            'Install the screen sharing agent?\n'
-            'Screen capture will not start automatically.',
-            parent=self.root,
-        ):
-            return
-
         self.running = True
         self.monitor_button.configure(state='disabled')
         self.result.set('연결 준비 중…')

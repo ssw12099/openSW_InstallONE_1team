@@ -80,11 +80,10 @@ class MonitorDesktopTests(unittest.TestCase):
         self.certificate.assert_not_called()
         self.confirm.assert_not_called()
 
-    def test_mock_monitoring_blocked(self):
+    def test_mock_ignores_saved_monitor_setting(self):
         self.app.monitor_enabled.set(True)
         self.app.start()
-        self.assert_not_started()
-        self.info.assert_called_once()
+        self.run_worker()
         self.certificate.assert_not_called()
 
     def test_real_without_monitoring(self):
@@ -99,7 +98,7 @@ class MonitorDesktopTests(unittest.TestCase):
         self.real()
         self.app.start()
         self.run_worker()
-        self.confirm.assert_called_once()
+        self.confirm.assert_not_called()
         self.certificate.assert_called_once_with('192.168.120.1')
         self.build.assert_called_once_with(self.app.path(), 'haigpt', 'ssh', monitor_host='192.168.120.1')
 
@@ -129,20 +128,11 @@ class MonitorDesktopTests(unittest.TestCase):
         self.assert_not_started()
         self.certificate.assert_not_called()
 
-    def test_refresh_removes_unavailable_address(self):
-        self.real()
-        self.addresses.return_value = ['192.168.56.1']
-        self.app.refresh_monitor_addresses()
-        self.assertEqual(
-            self.app.monitor_host.get(), '192.168.56.1'
-        )
-
-    def test_monitoring_consent_cancelled(self):
-        self.real()
-        self.confirm.return_value = False
-        self.app.start()
-        self.assert_not_started()
-        self.certificate.assert_not_called()
+    def test_reopened_uses_prepared_address(self):
+        self.config.return_value.update(monitor_enabled=True, monitor_host='192.168.56.1')
+        reopened = self.desktop.Desktop(self.root)
+        self.assertTrue(reopened.monitor_enabled.get())
+        self.assertEqual(reopened.monitor_host.get(), '192.168.56.1')
 
     def test_certificate_failure_blocks_start(self):
         self.real()
@@ -151,18 +141,6 @@ class MonitorDesktopTests(unittest.TestCase):
         self.assert_not_started()
         self.error.assert_called_once()
         self.assertIn('certificate fixture error', self.error.call_args.args[1])
-
-    def test_running_disables_monitor_controls(self):
-        self.app.controls(True)
-        self.assertEqual(str(self.app.monitor_check['state']), 'disabled')
-        self.assertFalse(
-            hasattr(self.app, "export_monitor_agent")
-        )
-
-    def test_stopped_enables_monitor_controls(self):
-        self.app.controls(True)
-        self.app.controls(False)
-        self.assertEqual(str(self.app.monitor_check['state']), 'normal')
 
     def test_legacy_export_removed(self):
         self.assertFalse(

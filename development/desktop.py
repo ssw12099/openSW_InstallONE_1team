@@ -19,11 +19,6 @@ from installone.security import OperatorAuth, operator_path, private_directory, 
 from installone.settings import ASSETS, ROOT, Settings
 from server import build_server
 from installone.monitor_network import monitor_addresses
-from installone.monitor_preferences import (
-    load_saved_addresses,
-    add_address,
-    remove_address,
-)
 from installone.monitor_deploy import (
     ensure_monitor_certificate,
 )
@@ -90,14 +85,8 @@ class Desktop:
         self.url, self.opened, self.closing = '', False, False
         config = load_config()
         self.real_setup_complete = config.get('real_setup_complete', False)
-        self.monitor_enabled = tk.BooleanVar(value=False)
-        addresses = self.available_monitor_addresses()
-        saved_host = config.get('monitor_host', '')
-        self.monitor_host = tk.StringVar(
-            value=saved_host if saved_host in addresses
-            else addresses[0] if len(addresses) == 1
-            else ''
-        )
+        self.monitor_enabled = tk.BooleanVar(value=config.get('monitor_enabled') is True)
+        self.monitor_host = tk.StringVar(value=config.get('monitor_host', ''))
         self.mode, self.db = tk.StringVar(value='실제 운영' if config['mode'] == 'ssh' else '체험'), tk.StringVar(value=config['db'])
         self.status = tk.StringVar(value='사용 모드를 확인하고 서버 시작을 누르세요. 준비가 끝나면 관리 화면이 열립니다.')
         root.title('InstallONE')
@@ -114,76 +103,6 @@ class Desktop:
         ttk.Label(row, text='사용 모드').pack(side='left', padx=(0, 12))
         self.modes = ttk.Combobox(row, textvariable=self.mode, values=['체험', '실제 운영'], state='readonly', width=15)
         self.modes.pack(side='left')
-
-        monitor_frame = ttk.LabelFrame(
-            frame,
-            text='VM 화면 모니터링',
-            padding=10,
-        )
-        monitor_frame.pack(fill='x', pady=(14, 0))
-
-        self.monitor_check = ttk.Checkbutton(
-            monitor_frame,
-            text='승인된 VM 화면 모니터링 활성화',
-            variable=self.monitor_enabled,
-        )
-        self.monitor_check.pack(anchor='w')
-
-        address_row = ttk.Frame(monitor_frame)
-        address_row.pack(fill='x', pady=6)
-
-        ttk.Label(
-            address_row,
-            text='관리 PC IP 주소',
-        ).pack(side='left', padx=(0, 10))
-
-        self.monitor_addresses = ttk.Combobox(
-            address_row,
-            textvariable=self.monitor_host,
-            values=addresses,
-            state='readonly',
-            width=20,
-        )
-        self.monitor_addresses.pack(side='left')
-
-        self.monitor_refresh = ttk.Button(
-            address_row,
-            text='새로고침',
-            command=self.refresh_monitor_addresses,
-        )
-        self.monitor_refresh.pack(side='left', padx=8)
-
-        manual_row = ttk.Frame(monitor_frame)
-        manual_row.pack(fill='x', pady=4)
-
-        self.manual_monitor_host = tk.StringVar()
-
-        self.monitor_entry = ttk.Entry(
-            manual_row,
-            textvariable=self.manual_monitor_host,
-            width=25,
-        )
-        self.monitor_entry.pack(side='left', padx=(0, 8))
-
-        self.monitor_add = ttk.Button(
-            manual_row,
-            text='\ucd94\uac00',
-            command=self.add_monitor_address,
-        )
-        self.monitor_add.pack(side='left', padx=4)
-
-        self.monitor_remove = ttk.Button(
-            manual_row,
-            text='\uc0ad\uc81c',
-            command=self.remove_monitor_address,
-        )
-        self.monitor_remove.pack(side='left', padx=4)
-
-        ttk.Label(
-            monitor_frame,
-            text='대상 VM과 통신 가능한 주소를 선택하세요. HTTPS 포트: 8766',
-            wraplength=650,
-        ).pack(anchor='w', pady=4)
 
         self.modes.bind('<<ComboboxSelected>>', lambda _: self.db.set('runtime/ssh.sqlite3' if self.mode.get() == '실제 운영' else 'runtime/mock.sqlite3'))
         ttk.Label(frame, text='사용할 기록 파일 (실습실·PC·작업·채팅)', font=('맑은 고딕', 10, 'bold')).pack(anchor='w', pady=(18, 5))
@@ -276,45 +195,6 @@ class Desktop:
             else:
                 messagebox.showerror('기록 선택', 'runtime 안의 작업 기록 파일을 선택하세요. 백업은 기록 복원 버튼을 사용하세요.', parent=self.root)
 
-    def available_monitor_addresses(self):
-        return sorted(
-            set(monitor_addresses())
-            | set(load_saved_addresses())
-        )
-
-    def add_monitor_address(self):
-        try:
-            host = add_address(
-                self.manual_monitor_host.get()
-            )
-            self.refresh_monitor_addresses()
-            self.monitor_host.set(host)
-            self.manual_monitor_host.set('')
-        except Exception as exc:
-            messagebox.showerror('IP', str(exc))
-
-    def remove_monitor_address(self):
-        try:
-            host = self.monitor_host.get()
-
-            if not host:
-                return
-
-            remove_address(host)
-            self.refresh_monitor_addresses()
-
-        except Exception as exc:
-            messagebox.showerror('IP', str(exc))
-
-    def refresh_monitor_addresses(self):
-        addresses = self.available_monitor_addresses()
-        self.monitor_addresses.configure(values=addresses)
-
-        if self.monitor_host.get() not in addresses:
-            self.monitor_host.set(
-                addresses[0] if len(addresses) == 1 else ''
-            )
-
     def selected_monitor_host(self):
         host = self.monitor_host.get()
 
@@ -326,21 +206,7 @@ class Desktop:
         return host
 
     def controls(self, running):
-        state = 'disabled' if running else 'normal'
-
-        self.monitor_entry.configure(state=state)
-        self.monitor_add.configure(state=state)
-        self.monitor_remove.configure(state=state)
-        self.monitor_addresses.configure(
-            state='disabled' if running else 'readonly'
-        )
-        self.monitor_refresh.configure(
-            state='disabled' if running else 'normal'
-        )
         self.modes.configure(state='disabled' if running else 'readonly')
-        self.monitor_check.configure(
-            state='disabled' if running else 'normal'
-        )
         self.choose.configure(state='disabled' if running else 'normal')
         self.start_button.configure(state='disabled' if running else 'normal')
         self.stop_button.configure(state='normal' if running else 'disabled')
@@ -379,22 +245,7 @@ class Desktop:
             return
         monitor_host = None
 
-        if self.monitor_enabled.get():
-            if not real:
-                messagebox.showinfo(
-                    '실제 운영 선택',
-                    '모니터링은 실제 운영 모드에서만 사용할 수 있습니다.',
-                    parent=self.root,
-                )
-                return
-
-            if not messagebox.askyesno(
-                'VM 모니터링 활성화',
-                '승인된 VMware 테스트 PC의 화면 수신을 활성화할까요?',
-                parent=self.root,
-            ):
-                return
-
+        if real and self.monitor_enabled.get():
             try:
                 monitor_host = self.selected_monitor_host()
                 ensure_monitor_certificate(monitor_host)
@@ -496,7 +347,17 @@ class Desktop:
         try:
             path = self.path()
             private_directory(path.parent)
-            dialog = AccessKeyWindow(self.root, Settings(executor='ssh'), path, first_setup=first_setup)
+            def remember(address, include):
+                config = load_config()
+                if self.monitor_enabled.get() and address != self.monitor_host.get() and not include:
+                    return
+                enabled = include or self.monitor_enabled.get()
+                config.update(monitor_host=address, monitor_enabled=enabled)
+                AccessKeyWindow.write_file(CONFIG, json.dumps(config).encode('utf-8'))
+                self.monitor_host.set(address)
+                self.monitor_enabled.set(enabled)
+
+            dialog = AccessKeyWindow(self.root, Settings(executor='ssh'), path, first_setup=first_setup, saved_address=self.monitor_host.get(), on_prepared=remember)
             self.root.wait_window(dialog)
             return dialog.completed if first_setup else True
         except (OSError, ValueError, RuntimeError) as exc:
@@ -549,7 +410,7 @@ class Desktop:
                 self.opened = True
                 try:
                     temporary = CONFIG.with_suffix('.tmp')
-                    temporary.write_text(json.dumps({'mode': 'ssh' if self.mode.get() == '실제 운영' else 'mock', 'db': str(self.path().relative_to(ROOT)), 'real_setup_complete': self.real_setup_complete, 'monitor_host': self.monitor_host.get()}), encoding='utf-8')
+                    temporary.write_text(json.dumps({'mode': 'ssh' if self.mode.get() == '실제 운영' else 'mock', 'db': str(self.path().relative_to(ROOT)), 'real_setup_complete': self.real_setup_complete, 'monitor_host': self.monitor_host.get(), 'monitor_enabled': self.monitor_enabled.get()}), encoding='utf-8')
                     protect(temporary)
                     temporary.replace(CONFIG)
                 except (OSError, ValueError) as exc:

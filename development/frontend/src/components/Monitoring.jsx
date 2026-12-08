@@ -25,6 +25,7 @@ function Screen({
   expanded,
   enabled,
   busy,
+  onPermission,
   onExpand,
   onStart,
   onStop,
@@ -106,11 +107,13 @@ function Screen({
         }
       </p>
 
+      <label><input type="checkbox" checked={info?.monitor_allowed === true}
+        disabled={busy || !info} onChange={e => onPermission(device, e.target.checked)} /> 화면 모니터링 허용</label>
       <div className="monitor-card-actions">
         <button
           type="button"
           className="secondary-button monitor-start-button"
-          disabled={!enabled || !approved || busy || status === 'connected'}
+          disabled={!enabled || !approved || !info?.can_request || busy || status === 'connected'}
           onClick={() => onStart(device)}
         >
           <Play size={14} />
@@ -258,7 +261,7 @@ export default function Monitoring({
   const enabled = snapshot?.enabled === true;
 
   const records = new Map(
-    (enabled ? snapshot.devices || [] : [])
+    (snapshot?.devices || [])
       .map(item => [item.device_id, item])
   );
 
@@ -267,8 +270,7 @@ export default function Monitoring({
 
     if (
       !info ||
-      info.device_uuid !== device.device_uuid ||
-      device.approved_test_vm !== true
+      info.device_uuid !== device.device_uuid
     ) {
       return null;
     }
@@ -298,6 +300,7 @@ export default function Monitoring({
   const visibleSession =
     enabled &&
     session &&
+    records.get(session.device_id)?.monitor_allowed === true &&
     records.get(session.device_id)?.status !== 'connected' &&
     devices.some(
       device =>
@@ -308,6 +311,20 @@ export default function Monitoring({
     )
       ? session
       : null;
+
+  async function setPermission(device, allowed) {
+    setBusy(true);
+    setActionError('');
+    try {
+      await api(`/monitoring/permission/${encodeURIComponent(device.id)}`, { device_uuid: device.device_uuid, allowed });
+      if (!allowed) setSession(current => current?.device_id === device.id ? null : current);
+      setSnapshot(await api(`/monitoring/status?lab_id=${encodeURIComponent(lab)}`));
+    } catch (err) {
+      setActionError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function startMonitoring(device) {
     if (
@@ -425,6 +442,7 @@ export default function Monitoring({
         onExpand={() =>
           setSelected(expanded ? null : device.id)
         }
+        onPermission={setPermission}
         onStart={startMonitoring}
         onStop={stopMonitoring}
       />

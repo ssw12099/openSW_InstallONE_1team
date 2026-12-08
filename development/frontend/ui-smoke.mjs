@@ -193,6 +193,12 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
   await wait(`document.querySelector('input[type=file][accept=".json"]').disabled`);
   await click('모니터링');
   await wait(`document.querySelectorAll('.monitoring-card').length===4`);
+  const permission = ".monitoring-card input[type=checkbox]";
+  await wait(`document.querySelector('${permission}')?.checked === true`);
+  for (const allowed of [false, true]) {
+    await evaluate(`document.querySelector('${permission}').click()`);
+    await wait(`document.querySelector('${permission}').checked === ${allowed} && !document.querySelector('${permission}').disabled`);
+  }
   assert.match(await evaluate(`document.querySelector('.monitoring-summary').textContent`), /모니터링 수신 기능이 비활성화/);
   assert.equal(await evaluate(`Array.from(document.querySelectorAll('.monitoring-card')).every(card => card.querySelector('.monitor-status')?.textContent === '미연결' && card.textContent.includes('화면 수신 없음'))`), true);
   assert.equal(await evaluate(`document.querySelectorAll('.monitoring-screen img, .monitoring-screen video').length`), 0, 'Placeholder must not imply a live feed');
