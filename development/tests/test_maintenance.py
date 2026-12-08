@@ -126,14 +126,14 @@ class MaintenanceTests(unittest.TestCase):
 
     def test_release_allowlist_excludes_runtime_env_dependencies_and_untracked_files(self):
         for name in ('server.py', 'desktop.py', 'pc_setup.py', 'requirements.txt',
-                     'requirements.lock.txt', '.env.example', 'README.md', 'OPERATIONS.md', 'VM_TEST.md',
+                     'requirements.lock.txt', '.env.example', 'README.md', 'OPERATIONS.md', 'VM_TEST.md', 'MONITORING.md',
                      'installone/__init__.py', 'scripts/prepare_pc.ps1', 'scripts/python_task.ps1',
                      'assets/installone.ico', 'assets/pc-setup.ico',
-                     'scripts/winget_task.ps1', 'scripts/launch_tools.ps1', 'frontend/package-lock.json', 'frontend/dist/index.html'):
+                     'scripts/winget_task.ps1', 'scripts/launch_tools.ps1', 'scripts/monitor_agent.py', 'scripts/monitor_capture.py', 'scripts/monitor_agent_gui.py', 'scripts/build_monitor_agent.py', 'frontend/package-lock.json', 'frontend/dist/index.html'):
             path = self.root / name
             path.parent.mkdir(exist_ok=True, parents=True)
             path.write_text('fixture')
-        for name in ('.env', 'runtime/operator.json', 'runtime/keys/private.key', '.venv/secret', 'other-secret.txt'):
+        for name in ('.env', 'runtime/operator.json', 'runtime/keys/private.key', 'runtime/monitoring/tls/monitor-key.pem', 'runtime/monitoring/tls/monitor-cert.pem', '.venv/secret', 'other-secret.txt'):
             path = self.root / name
             path.parent.mkdir(exist_ok=True, parents=True)
             path.write_text('NEVER-IN-RELEASE')
@@ -145,3 +145,10 @@ class MaintenanceTests(unittest.TestCase):
             self.assertTrue(json.loads(archive.read('InstallONE/manifest.json')))
             self.assertIn('InstallONE/assets/installone.ico', names)
             self.assertIn('InstallONE/assets/pc-setup.ico', names)
+            self.assertIn('InstallONE/MONITORING.md', names)
+            self.assertIn('InstallONE/scripts/monitor_agent.py', names)
+            self.assertIn('InstallONE/scripts/monitor_capture.py', names)
+            self.assertIn('InstallONE/scripts/monitor_agent_gui.py', names)
+            self.assertIn('InstallONE/scripts/build_monitor_agent.py', names)
+            self.assertFalse(any(name.endswith('/monitor-key.pem') for name in names))
+            self.assertFalse(any(name.endswith('/monitor-cert.pem') for name in names))

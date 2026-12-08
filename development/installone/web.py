@@ -13,12 +13,14 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field
 from .executors import MockExecutor, SSHExecutor
-from .models import Device, LabLayout, PackageSearch, PlanRef, ProfileEdit, ProgramInput, ProgramRequest, StrictModel, Turn, profile_data, winget_profile
+from .models import Device, LabLayout, PackageSearch, PlanRef, ProfileEdit, ProgramInput, ProgramRequest, ProgramVersionChoice, StrictModel, Turn, profile_data, winget_profile
 from .service import Service
 from .settings import ASSETS, ROOT, Settings
 from .storage import Conflict, Store, dump, now, uid
 from .onboarding import EnrollmentInput, enroll
 from .ai import AIError
+from .monitor_api import MonitoringManager, create_monitor_router
+from .monitor_runtime import MonitorRuntime
 from .security import OperatorAuth, database_lock, operator_path, private_directory, protect_tree
 
 
@@ -89,12 +91,16 @@ class PasswordChange(OperatorSetup):
     current_password: str = Field(min_length=1, max_length=128)
 
 
-def create_app(db_path=None, settings=None, executor=None, interpreter=None, *, setup_token=None):
+def create_app(db_path=None, settings=None, executor=None, interpreter=None, *, setup_token=None, monitor_host=None):
     settings = settings or Settings()
     db_path = Path(db_path or ROOT / 'runtime' / f'{settings.executor}.sqlite3')
     token = secrets.token_urlsafe(32)
     auth = OperatorAuth(operator_path(db_path, settings.executor))
     setup_deadline = monotonic() + 20 * 60
+    monitor_manager = MonitoringManager(
+        operator_validator=auth.authenticated_key,
+    )
+    monitor_runtime = None
     rate_windows = {}
     discovered = {}
     info = {'started': now(), 'source_sha256': source_digest(), 'ai': settings.ai, 'executor': settings.executor,
@@ -102,6 +108,7 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None, *, 
 
     @asynccontextmanager
     async def lifespan(app):
+        nonlocal monitor_runtime
         private_directory(db_path.parent)
         if auth.path.exists():
             protect_tree(auth.path)
@@ -111,12 +118,27 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None, *, 
             service = Service(store, settings, engine, interpreter)
             app.state.service = service
             try:
+                if monitor_host:
+                    if settings.executor != 'ssh':
+                        raise ValueError('Monitoring requires SSH mode.')
+                    monitor_runtime = MonitorRuntime(
+                        monitor_manager,
+                        monitoring_device_lookup,
+                        monitoring_devices,
+                    )
+                    await asyncio.to_thread(monitor_runtime.start, monitor_host)
                 yield
             finally:
-                service.close()
+                try:
+                    if monitor_runtime:
+                        await asyncio.to_thread(monitor_runtime.stop)
+                finally:
+                    monitor_manager.clear()
+                    service.close()
 
     app = FastAPI(title='InstallONE FR-01', lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.auth = auth
+    app.state.monitoring = monitor_manager
 
     app.add_middleware(BodyLimit)
 
@@ -217,15 +239,19 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None, *, 
             verified = auth.login(body.current_password)
             if not verified:
                 return JSONResponse({'detail': '현재 비밀번호를 확인해 주세요.'}, status_code=400)
-            auth.logout(verified)
-            auth.configure(body.password)
+            with monitor_manager.lock:
+                auth.logout(verified)
+                auth.configure(body.password)
+                monitor_manager.clear()
         response = JSONResponse({'authenticated': False})
         response.delete_cookie(auth.COOKIE, path='/', httponly=True, samesite='strict')
         return response
 
     @app.post('/api/auth/logout')
     def logout(request: Request):
-        auth.logout(request.cookies.get(auth.COOKIE))
+        with monitor_manager.lock:
+            auth.logout(request.cookies.get(auth.COOKIE))
+            monitor_manager.clear()
         response = JSONResponse({'authenticated': False})
         response.delete_cookie(auth.COOKIE, path='/', httponly=True, samesite='strict')
         return response
@@ -259,12 +285,16 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None, *, 
 
     @app.post('/api/labs/{lab_id}/remove')
     def remove_lab(lab_id: str):
-        service().store.remove_lab(lab_id)
+        with monitor_manager.lock:
+            service().store.remove_lab(lab_id)
+            monitor_manager.reconcile(monitoring_devices())
         return {'status': 'removed'}
 
     @app.post('/api/labs/{lab_id}/devices')
     def register(lab_id: str, body: DevicesInput):
-        service().store.register(lab_id, body.devices)
+        with monitor_manager.lock:
+            service().store.register(lab_id, body.devices)
+            monitor_manager.reconcile(monitoring_devices())
         return {'status': 'saved'}
 
     @app.post('/api/labs/{lab_id}/layout')
@@ -280,18 +310,36 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None, *, 
     def enroll_pcs(lab_id: str, body: EnrollmentInput):
         if settings.executor != 'ssh':
             raise ValueError('실제 연결 모드에서 PC 파일을 등록하세요.')
-        return enroll(settings, service().store, lab_id, body)
+        with monitor_manager.lock:
+            result = enroll(settings, service().store, lab_id, body)
+
+            revoked_uuids = {
+                item.device_uuid
+                for item in body.devices
+                if item.revoked_key
+            }
+
+            devices = monitoring_devices()
+
+            for device in devices:
+                if device["device_uuid"] in revoked_uuids:
+                    monitor_manager.stop(device["id"])
+
+            monitor_manager.reconcile(devices)
+
+            return result
 
     @app.post('/api/devices/{device_id}/remove')
     def remove(device_id: str):
-        service().store.remove_device(device_id)
+        with monitor_manager.lock:
+            service().store.remove_device(device_id)
+            monitor_manager.stop(device_id)
         return {'status': 'removed'}
 
     @app.post('/api/profile')
     def edit_profile(body: ProfileEdit):
         with service().store.connect(write=True) as db:
-            db.execute("UPDATE profiles SET data=?,revision=revision+1 WHERE id='python-lab'", (dump(profile_data(body)),))
-            db.execute("UPDATE devices SET readiness='{}'")
+            service().store.register_version(db, profile_data(body))
         return {'status': 'saved'}
 
     @app.post('/api/programs/search')
@@ -317,9 +365,12 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None, *, 
             raise ValueError('검색 결과에서 프로그램과 정확한 버전을 선택하세요. 서버 재시작 후에는 다시 검색하세요.')
         profile = winget_profile(body, settings.executor)
         with service().store.connect(write=True) as db:
-            db.execute('INSERT INTO profiles VALUES(?,?,1) ON CONFLICT(id) DO UPDATE SET data=excluded.data,revision=profiles.revision+1',
-                       (profile['id'], dump(profile)))
-        return profile
+            return service().store.register_version(db, profile)
+
+    @app.post('/api/programs/select-version')
+    def select_program_version(body: ProgramVersionChoice):
+        with service().store.connect(write=True) as db:
+            return service().store.select_version(db, body, settings.executor)
 
     @app.post('/api/program-requests')
     def program_request(body: ProgramRequest):
@@ -400,6 +451,49 @@ def create_app(db_path=None, settings=None, executor=None, interpreter=None, *, 
     @app.post('/api/jobs/{job_id}/devices/{device_id}/reconcile')
     def reconcile(job_id: str, device_id: str):
         return service().reconcile(job_id, device_id)
+
+    def monitoring_devices():
+        with service().store.connect() as db:
+            devices = service().store.devices(db)
+
+        credentials = (
+            settings.managed_credentials()
+            if settings.executor == 'ssh' and monitor_host
+            else {}
+        )
+
+        return [
+            {
+                **device,
+                'monitor_public_key': credentials.get(
+                    device.get('credential_id'), {}
+                ).get('monitor_public_key'),
+                'approved_test_vm': (
+                    device.get('approved_test_vm') is True
+                    and device.get('credential_id') ==
+                        'kit_' + device['device_uuid'].replace('-', '')
+                    and device.get('credential_id') in credentials
+                ),
+            }
+            for device in devices
+        ]
+
+    def monitoring_device_lookup(device_id):
+        return next((d for d in monitoring_devices()
+                     if d['id'] == device_id), None)
+
+    app.include_router(create_monitor_router(
+        monitor_manager,
+        monitoring_devices,
+        enabled=bool(monitor_host) and settings.executor == 'ssh',
+        authorize=lambda request: auth.authenticated(
+            request.cookies.get(auth.COOKIE)
+        ),
+        allow_manual=False,
+        operator_key_for=lambda request: auth.session_key(
+            request.cookies.get(auth.COOKIE, '')
+        ),
+    ))
 
     dist = ASSETS / 'frontend/dist'
     if (dist / 'assets').exists():

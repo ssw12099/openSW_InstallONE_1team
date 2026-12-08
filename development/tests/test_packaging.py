@@ -71,12 +71,15 @@ class PackagingTests(unittest.TestCase):
         with zipfile.ZipFile(self.root / 'pc-setup.zip', 'w') as archive:
             archive.writestr('InstallONE-PC-Setup.exe', b'fixture')
             archive.writestr('build.json', json.dumps({'prepare_sha256': hashlib.sha256(script).hexdigest()}))
-        with patch.object(onboarding, 'ASSETS', self.root), patch.object(onboarding, 'local_addresses', return_value=['192.168.50.2']):
-            result = onboarding.kit(Settings(env_path=self.root / '.env'), '192.168.50.2')
+        with patch.object(onboarding, 'ASSETS', self.root), patch.object(onboarding, 'local_addresses', return_value=['192.168.50.2']), \
+             patch('installone.monitor_bundle.monitor_bundle_files', return_value={'InstallONE-Monitor-Agent.exe': b'agent'}):
+            result = onboarding.kit(Settings(env_path=self.root / '.env'), '192.168.50.2', monitor_host='192.168.50.2')
             with zipfile.ZipFile(io.BytesIO(result)) as archive:
-                self.assertIn('InstallONE-PC-Setup.exe', archive.namelist())
+                self.assertEqual({n for n in archive.namelist() if '/' not in n},
+                                 {'InstallONE-PC-Setup.exe', '먼저 읽어주세요.txt'})
+                self.assertIn('_internal/pc-setup/InstallONE-Monitor-Agent.exe', archive.namelist())
                 self.assertFalse(any(n.lower().endswith(('.cmd', '.bat')) for n in archive.namelist()))
-                self.assertEqual(json.loads(archive.read('setup.json'))['public_key'], self.public)
+                self.assertEqual(json.loads(archive.read('_internal/pc-setup/setup.json'))['public_key'], self.public)
                 self.assertFalse(any(b'NEVER-EXPORT-PRIVATE' in archive.read(n) for n in archive.namelist()))
             (self.root / 'scripts/prepare_pc.ps1').write_bytes(script + b'# changed')
             with self.assertRaisesRegex(ValueError, '버전'):

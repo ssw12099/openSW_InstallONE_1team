@@ -51,7 +51,7 @@ class DesktopKeyTests(unittest.TestCase):
         import zipfile
         from installone.desktop_keys import PURPOSES
         from installone.onboarding import key_fingerprint
-        self.assertEqual(self.window.address.get(), '', 'The first IP must not be selected blindly')
+        self.assertEqual(self.window.address.get(), '192.168.50.2')
         self.window.key_id.set('controller_new')
         self.window.show_key()
         with patch('installone.desktop_keys.filedialog.asksaveasfilename', return_value=str(self.folder / 'export.pub')):
@@ -61,6 +61,7 @@ class DesktopKeyTests(unittest.TestCase):
         self.window.previous.set('controller_old')
         with patch('installone.onboarding.local_addresses', return_value=['192.168.50.2']), \
              patch('installone.onboarding.ASSETS', self.folder), \
+             patch('installone.monitor_bundle.monitor_bundle_files', return_value={'InstallONE-Monitor-Agent.exe': b'agent'}), \
              patch('installone.desktop_keys.messagebox.askyesno', return_value=True):
             for title, mode in PURPOSES.items():
                 self.window.purpose.set(title)
@@ -68,8 +69,9 @@ class DesktopKeyTests(unittest.TestCase):
                 with patch('installone.desktop_keys.filedialog.asksaveasfilename', return_value=str(destination)):
                     self.window.save_kit()
                 with zipfile.ZipFile(io.BytesIO(destination.read_bytes())) as archive:
-                    config = json.loads(archive.read('setup.json'))
+                    config = json.loads(archive.read('_internal/pc-setup/setup.json'))
                     self.assertEqual(config['mode'], mode)
+                    self.assertEqual('_internal/pc-setup/InstallONE-Monitor-Agent.exe' in archive.namelist(), mode == 'prepare')
                     self.assertEqual(config['public_key'], self.new)
                     if mode == 'rotate_controller':
                         self.assertEqual(config['previous_public_key'], self.old)
@@ -83,6 +85,7 @@ class DesktopKeyTests(unittest.TestCase):
         with patch('installone.desktop_keys.kit') as kit, \
              patch('installone.desktop_keys.filedialog.asksaveasfilename', return_value='') as choose, \
              patch('installone.desktop_keys.messagebox.askyesno', return_value=False):
+            self.window.address.set('192.168.50.99')
             with self.assertRaisesRegex(ValueError, '주소'):
                 self.window.save_kit()
             self.window.address.set('192.168.50.2')
@@ -132,6 +135,8 @@ class DesktopKeyTests(unittest.TestCase):
         import desktop
         from installone.security import database_lock
         app = desktop.Desktop.__new__(desktop.Desktop)
+        app.monitor_host = Mock()
+        app.monitor_host.get.return_value = ""
         app.root, app.mode, app.thread = Mock(), Mock(), None
         app.path = Mock(return_value=self.store.path)
         self.window.key_id.set('controller_new')
@@ -165,6 +170,8 @@ class DesktopKeyTests(unittest.TestCase):
         self.window.destroy()
         self.window = None
         app = desktop.Desktop.__new__(desktop.Desktop)
+        app.monitor_host = Mock()
+        app.monitor_host.get.return_value = ""
         app.root, app.mode = self.root, Mock()
         app.mode.get.return_value = '실제 운영'
         app.path = Mock(return_value=self.store.path)
