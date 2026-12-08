@@ -193,8 +193,8 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
   await wait(`document.querySelector('input[type=file][accept=".json"]').disabled`);
   await click('모니터링');
   await wait(`document.querySelectorAll('.monitoring-card').length===4`);
-  assert.match(await evaluate(`document.querySelector('.monitoring-summary').textContent`), /설치용 PC 연결 상태와 별개/);
-  assert.equal(await evaluate(`Array.from(document.querySelectorAll('.monitoring-card')).every(card => card.textContent.includes('화면 전송 준비 중') && !card.textContent.includes('미연결'))`), true);
+  assert.match(await evaluate(`document.querySelector('.monitoring-summary').textContent`), /모니터링 수신 기능이 비활성화/);
+  assert.equal(await evaluate(`Array.from(document.querySelectorAll('.monitoring-card')).every(card => card.querySelector('.monitor-status')?.textContent === '미연결' && card.textContent.includes('화면 수신 없음'))`), true);
   assert.equal(await evaluate(`document.querySelectorAll('.monitoring-screen img, .monitoring-screen video').length`), 0, 'Placeholder must not imply a live feed');
   for (const width of [1440, 390, 320]) {
     await send('Emulation.setDeviceMetricsOverride',{width,height:1050,deviceScaleFactor:1,mobile:width<760});
@@ -212,6 +212,7 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
   await wait(`document.querySelector('.register-program')`);
   await fill('input[placeholder="예: 깃, 버전 관리 도구"]','깃'); await click('체험용으로 등록');
   await wait(`document.body.innerText.includes('Git을 등록했습니다')`);
+  await wait(`document.querySelector('select[aria-label="Git 배포 버전"]')?.selectedOptions.length === 1`);
   await fill('input[placeholder="예: 한글, SPSS, 학교 전용 프로그램"]','학교 전용 도구 UI 검사');
   await click('추가 요청 저장'); await wait(`document.querySelector('.request-list')?.innerText.includes('학교 전용 도구 UI 검사')`);
   await shot('ui-light-programs');

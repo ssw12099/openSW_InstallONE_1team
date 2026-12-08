@@ -148,6 +148,19 @@ def default_programs(mode='ssh'):
     return profiles
 
 
+def program_group_id(profile):
+    # Only known CPython package identities are merged; names alone are not reliable.
+    if profile['id'] == 'python-lab' or re.fullmatch(r'Python\.Python\.3\.\d+', profile.get('package_id', ''), re.I):
+        return 'python'
+    return profile['id']
+
+
+class ProgramVersionChoice(StrictModel):
+    group_id: str = Field(min_length=1, max_length=120)
+    profile_id: str = Field(min_length=1, max_length=120)
+    version: str = Field(min_length=1, max_length=64)
+
+
 class PackageSearch(StrictModel):
     device_id: str
     query: str = Field(min_length=2, max_length=101)

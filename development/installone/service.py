@@ -291,6 +291,8 @@ class Service:
         if row['version'] != ref.version or row['state'] not in ('ready', 'confirmed', 'executed'):
             raise Conflict('계획이 변경되었거나 폐기되었습니다. 새 계획을 확인하세요.')
         snapshot = json.loads(row['snapshot'])
+        if snapshot['profile']['id'] not in {p['id'] for p in self.store.profiles(db)}:
+            raise Conflict('기본 배포 버전이 변경되었습니다. 새 계획을 확인하세요.')
         current = self.snapshot(db, snapshot['lab_id'], [d['seat'] for d in snapshot['devices']], snapshot['profile']['id'])
         if snapshot != current:
             raise Conflict('PC·프로필·서버 설정이 변경되었습니다. 새 계획을 확인하세요.')

@@ -40,6 +40,7 @@ class MonitorDeployTests(unittest.TestCase):
             )
 
         patches = (
+            patch("installone.monitor_network.monitor_addresses", return_value=["192.168.120.1", "192.168.120.2"]),
             patch.object(monitor_deploy, "ROOT", self.root),
             patch.object(monitor_deploy, "ASSETS", self.root),
             patch.object(monitor_tls, "ROOT", self.root),
