@@ -269,3 +269,10 @@
 .program-version-details summary { cursor: pointer; font-weight: 600; }
 .program-version-form { display: grid; gap: 10px; margin-top: 10px; }
 .program-version-form label { display: grid; gap: 5px; }
+
+
+/* Program-specific icon assets */
+.section-icon-program { background: linear-gradient(180deg, #f7f9ff 0%, #eef2ff 100%); }
+.program-logo { display: inline-grid; place-items: center; width: 24px; height: 24px; }
+.program-logo-img, .program-logo-svg { display: block; width: 100%; height: 100%; object-fit: contain; }
+.search-results .program-logo { width: 20px; height: 20px; flex: 0 0 20px; }
