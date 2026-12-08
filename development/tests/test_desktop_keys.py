@@ -70,7 +70,7 @@ class DesktopKeyTests(unittest.TestCase):
                 with patch('installone.desktop_keys.filedialog.asksaveasfilename', return_value=str(destination)):
                     self.window.save_kit()
                 with zipfile.ZipFile(io.BytesIO(destination.read_bytes())) as archive:
-                    config = json.loads(archive.read('setup.json'))
+                    config = json.loads(archive.read('_internal/pc-setup/setup.json'))
                     self.assertEqual(config['mode'], mode)
                     self.assertEqual(config['public_key'], self.new)
                     if mode == 'rotate_controller':

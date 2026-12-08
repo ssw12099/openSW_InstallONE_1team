@@ -121,6 +121,9 @@ def create_controller_key(settings, runner=subprocess.run):
     return {'key_id': identifier}
 
 
+KIT_DATA = '_internal/pc-setup'
+
+
 def kit(settings, controller_ip, runner=subprocess.run, *, mode='prepare', key_id='controller_ed25519', previous_key_id=None, monitor_host=None):
     request = KitRequest(controller_ip=controller_ip, mode=mode, key_id=key_id, previous_key_id=previous_key_id)
     controller_ip = request.controller_ip
@@ -160,7 +163,8 @@ def kit(settings, controller_ip, runner=subprocess.run, *, mode='prepare', key_i
             for name in executable.namelist():
                 if name.startswith(('/', '\\')) or '..' in name.replace('\\', '/').split('/'):
                     raise ValueError('준비 EXE의 파일 경로가 올바르지 않습니다.')
-                archive.writestr(name, executable.read(name))
+                if name != 'build.json':
+                    archive.writestr(name, executable.read(name))
         if monitor_host is not None:
             if mode != 'prepare':
                 raise ValueError(
@@ -173,9 +177,9 @@ def kit(settings, controller_ip, runner=subprocess.run, *, mode='prepare', key_i
                 )
 
             from .monitor_bundle import write_monitor_bundle
-            write_monitor_bundle(archive, monitor_host)
+            write_monitor_bundle(archive, monitor_host, prefix=KIT_DATA + '/')
 
-        archive.writestr('setup.json', json.dumps(configuration))
+        archive.writestr(KIT_DATA + '/setup.json', json.dumps(configuration))
         entry = 'InstallONE-PC-Setup.exe'
         archive.writestr('먼저 읽어주세요.txt', f'승인된 대상 PC에서 ZIP 전체를 새 폴더에 풀고 {entry}를 관리자 권한으로 실행하세요.\n관리 PC에서 실행하지 마세요. 좌석 번호 입력 후 연결 설정 변경에 동의해야 진행합니다.\n생성된 pc-번호.json을 USB로 회수한 뒤 InstallONE에서 등록합니다.\n관리 PC 추가 모드는 최초 준비를 실행한 Windows 계정에서 실행하세요. 기존 관리 PC의 키와 허용 주소는 유지합니다.\n실패 시 일부 Windows 설정이 남을 수 있습니다.\n')
     if mode == 'revoke_controller':

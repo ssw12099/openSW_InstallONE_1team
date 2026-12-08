@@ -105,7 +105,8 @@ class SSHExecutor:
             if device['host'] in addresses:
                 return {'status': 'configuration_error'}
             credential = self.settings.credentials()[device['credential_id']]
-            if set(credential) != {'user', 'identity_file', 'known_hosts'}:
+            ssh_fields = {'user', 'identity_file', 'known_hosts'}
+            if not isinstance(credential, dict) or set(credential) - {'monitor_public_key'} != ssh_fields:
                 raise ValueError()
             if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}', credential['user']):
                 raise ValueError()

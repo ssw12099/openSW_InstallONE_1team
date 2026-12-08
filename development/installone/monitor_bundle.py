@@ -47,8 +47,8 @@ def monitor_bundle_files(host):
     }
 
 
-def write_monitor_bundle(archive, host):
-    files = monitor_bundle_files(host)
+def write_monitor_bundle(archive, host, *, prefix=''):
+    files = {prefix + name: content for name, content in monitor_bundle_files(host).items()}
 
     if set(files).intersection(archive.namelist()):
         raise ValueError("Duplicate monitoring bundle files.")

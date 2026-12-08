@@ -41,15 +41,32 @@ class AccessKeyWindow(tk.Toplevel):
         self.settings, self.db_path = settings, Path(db_path)
         self.info = {'keys': [], 'reports': {}, 'assignments': {}, 'revocations': {}}
         self.title('1/2 · 연결 준비' if first_setup else 'InstallONE 연결 준비 · 접근키 관리')
-        self.geometry('920x730')
-        self.minsize(820, 700)
+        width = min(920, self.winfo_screenwidth() - 48)
+        height = min(730, int(self.winfo_screenheight() * .85))
+        self.geometry(f'{width}x{height}')
+        self.minsize(min(width, 740), min(height, 460))
         self.transient(parent)
         self.grab_set()
-        frame = ttk.Frame(self, padding=20)
-        frame.pack(fill='both', expand=True)
+        footer = ttk.Frame(self, padding=(20, 8))
+        footer.pack(side='bottom', fill='x')
+        ttk.Button(footer, text='다음: HAI-GPT 연결' if first_setup else '닫기',
+                   command=self.finish_setup if first_setup else self.destroy).pack(anchor='e')
+        body = ttk.Frame(self)
+        body.pack(fill='both', expand=True)
+        canvas = tk.Canvas(body, highlightthickness=0, background=ttk.Style(self).lookup('TFrame', 'background'))
+        scrollbar = ttk.Scrollbar(body, command=canvas.yview)
+        scrollbar.pack(side='right', fill='y')
+        canvas.configure(yscrollcommand=scrollbar.set)
+        canvas.pack(side='left', fill='both', expand=True)
+        frame = ttk.Frame(canvas, padding=20)
+        page = canvas.create_window(0, 0, window=frame, anchor='nw')
+        frame.bind('<Configure>', lambda _: canvas.configure(scrollregion=canvas.bbox('all')))
+        canvas.bind('<Configure>', lambda event: canvas.itemconfigure(page, width=event.width))
+        self.bind('<MouseWheel>', lambda event: canvas.yview_scroll(-(event.delta // 120), 'units'))
+        wrap = min(680, width - 65)
         ttk.Label(frame, text='1/2 · 연결 준비' if first_setup else '연결 준비 · 접근키 관리', font=('맑은 고딕', 17, 'bold')).pack(anchor='w')
         ttk.Label(frame, text='키는 이 Windows 관리 계정에서 관리합니다. 개인키는 이 PC에만 보관하며 내보내지 않습니다.\n'
-                  '준비 ZIP에는 공개키만 포함됩니다.', wraplength=850).pack(anchor='w', pady=8)
+                  '준비 ZIP에는 공개키만 포함됩니다.', wraplength=wrap).pack(anchor='w', pady=8)
         self.key_id, self.previous, self.address = tk.StringVar(), tk.StringVar(), tk.StringVar(value=saved_address)
         self.purpose = tk.StringVar(value=next(iter(PURPOSES)))
         self.include_monitor = tk.BooleanVar(value=True)
@@ -58,7 +75,7 @@ class AccessKeyWindow(tk.Toplevel):
         self.keys = ttk.Combobox(frame, textvariable=self.key_id, state='readonly')
         self.keys.pack(fill='x', pady=4)
         self.keys.bind('<<ComboboxSelected>>', lambda _: self.run(self.show_key))
-        ttk.Label(frame, textvariable=self.fingerprint, wraplength=850).pack(anchor='w')
+        ttk.Label(frame, textvariable=self.fingerprint, wraplength=wrap).pack(anchor='w')
         actions = ttk.Frame(frame)
         actions.pack(fill='x', pady=8)
         ttk.Button(actions, text='새 키 만들기', command=lambda: self.run(self.new_key)).pack(side='left')
@@ -81,11 +98,11 @@ class AccessKeyWindow(tk.Toplevel):
         ttk.Style(self).configure('MonitorSetup.TCheckbutton', font=('맑은 고딕', 12, 'bold'), padding=(2, 4))
         ttk.Checkbutton(self.monitor_options, text='대상 PC에 화면 모니터링 프로그램 설치',
                         variable=self.include_monitor, style='MonitorSetup.TCheckbutton').pack(anchor='w')
-        ttk.Label(self.monitor_options, wraplength=720,
+        ttk.Label(self.monitor_options, wraplength=wrap - 20,
                   text='화면 공유는 대상 PC 사용자가 동의한 후에 시작됩니다.\n'
                        '프로그램 설치 관리만 사용할 PC라면 체크를 해제하세요.').pack(anchor='w', padx=6)
         ttk.Label(frame, text='대상 PC와 통신할 수 있는 관리 PC 주소를 선택하세요. 고정 주소 또는 DHCP 예약으로 유지하세요.',
-                  wraplength=850).pack(anchor='w', pady=6)
+                  wraplength=wrap).pack(anchor='w', pady=6)
         ttk.Label(frame, text='교체할 이전 키 · 키 교체할 때만 선택').pack(anchor='w')
         self.previous_keys = ttk.Combobox(frame, textvariable=self.previous, state='disabled')
         self.previous_keys.pack(fill='x', pady=4)
@@ -93,7 +110,7 @@ class AccessKeyWindow(tk.Toplevel):
         ttk.Label(frame, text='키 교체: 새 키 등록 도구 실행 → 결과 파일 등록 → 전체 연결 확인 → 이전 키 회수 순서입니다.\n'
                   '회수 도구를 저장하는 것만으로 권한이 회수되지는 않습니다. 대상 PC에서 실행하고 결과 파일을 가져오세요.\n'
                   '기존 SSH 세션은 자동 종료되지 않습니다. 진행 중인 설치를 마친 뒤 대상 PC에서 실행하세요.',
-                  wraplength=850).pack(anchor='w', pady=5)
+                  wraplength=wrap).pack(anchor='w', pady=5)
         ttk.Label(frame, text='선택한 기록 파일의 PC별 적용 상태').pack(anchor='w')
         table_frame = ttk.Frame(frame)
         table_frame.pack(fill='both', expand=True, pady=5)
@@ -106,12 +123,10 @@ class AccessKeyWindow(tk.Toplevel):
         self.table.configure(yscrollcommand=scroll.set)
         scroll.pack(side='right', fill='y')
         self.table.pack(fill='both', expand=True)
-        ttk.Label(frame, textvariable=self.notice, wraplength=850).pack(anchor='w', pady=4)
+        ttk.Label(frame, textvariable=self.notice, wraplength=wrap).pack(anchor='w', pady=4)
         ttk.Label(frame, text=('키와 관리 PC 주소를 선택해 준비 ZIP을 저장한 뒤 다음으로 넘어가세요. PC 등록 전에는 실제 설치할 수 없습니다.' if first_setup else
                   '저장한 ZIP을 대상 PC에서 실행하세요. 결과 pc-번호.json은 웹의 PC 연결에서 등록합니다.'),
-                  wraplength=850).pack(anchor='w')
-        ttk.Button(frame, text='다음: HAI-GPT 연결' if first_setup else '닫기',
-                   command=self.finish_setup if first_setup else self.destroy).pack(anchor='e', pady=(6, 0))
+                  wraplength=wrap).pack(anchor='w')
         self.run(self.refresh)
 
     def finish_setup(self):

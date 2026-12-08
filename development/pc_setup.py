@@ -12,7 +12,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from pydantic import Field, field_validator
-from installone.onboarding import Enrollment, SetupInput, key_fingerprint
+from installone.onboarding import KIT_DATA, Enrollment, SetupInput, key_fingerprint
 from installone.security import private_directory
 from installone.settings import ASSETS
 from installone.monitor_identity import (
@@ -360,7 +360,10 @@ if __name__ == '__main__':
             root.destroy()
         else:
             folder = Path(sys.executable).resolve().parent if getattr(sys, 'frozen', False) else ASSETS
-            Preparation(root, load_config(folder / 'setup.json'), folder)
+            package = folder / KIT_DATA
+            if not package.exists():
+                package = folder
+            Preparation(root, load_config(package / 'setup.json'), package)
             root.deiconify()
             root.mainloop()
     except Exception as exc:

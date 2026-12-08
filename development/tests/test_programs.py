@@ -184,7 +184,7 @@ class OnboardingTests(unittest.TestCase):
         with patch('installone.onboarding.local_addresses', return_value=['192.168.50.2']):
             content = kit(self.settings, '192.168.50.2', runner)
             with zipfile.ZipFile(io.BytesIO(content)) as z:
-                config = json.loads(z.read('setup.json'))
+                config = json.loads(z.read('_internal/pc-setup/setup.json'))
                 self.assertEqual(config['public_key'], public_key())
                 self.assertEqual(config['controller_ip'], '192.168.50.2')
                 self.assertIn('InstallONE-PC-Setup.exe', z.namelist())
@@ -197,7 +197,7 @@ class OnboardingTests(unittest.TestCase):
         with patch('installone.onboarding.local_addresses', return_value=['192.168.50.3']):
             content = kit(self.settings, '192.168.50.3', runner, mode='add_controller')
             with zipfile.ZipFile(io.BytesIO(content)) as archive:
-                config = json.loads(archive.read('setup.json'))
+                config = json.loads(archive.read('_internal/pc-setup/setup.json'))
                 self.assertEqual(config['mode'], 'add_controller')
                 self.assertEqual(config['controller_ip'], '192.168.50.3')
                 self.assertEqual(config['public_key'], public_key())
@@ -245,7 +245,7 @@ class OnboardingTests(unittest.TestCase):
             futures = [pool.submit(download) for _ in range(4)]
             for future in futures:
                 with zipfile.ZipFile(io.BytesIO(future.result())) as archive:
-                    self.assertNotIn(b'test-private', archive.read('setup.json'))
+                    self.assertNotIn(b'test-private', archive.read('_internal/pc-setup/setup.json'))
         runner.assert_called_once()
 
     def test_trusted_enrollment_reuses_saved_credentials_and_strict_host_keys(self):
@@ -373,6 +373,16 @@ class WingetBoundaryTests(unittest.TestCase):
     def payload(self, **changes):
         return {**dict(status='verified',device_uuid=self.device['device_uuid'],package_id='Git.Git',version='2.49.0',
                      scope='machine',verification='package_inventory',scope_verified=True,student_verified=False,launch_ready=True),**changes}
+
+    def test_enrolled_monitoring_key_preserves_ssh_access(self):
+        credentials = self.engine.settings.credentials()
+        self.engine.settings.credentials = lambda: credentials
+        credentials['lab']['monitor_public_key'] = 'fixture'
+        self.runner.return_value = subprocess.CompletedProcess([], 0, json.dumps(self.payload()), '')
+        self.assertEqual(self.engine.call(self.device, self.profile, 'probe')['status'], 'verified')
+        credentials['lab']['unexpected'] = 'fixture'
+        self.assertEqual(self.engine.call(self.device, self.profile, 'probe')['status'], 'configuration_error')
+        self.runner.assert_called_once()
 
     def test_winget_inventory_has_separate_verification_contract(self):
         self.runner.return_value=subprocess.CompletedProcess([],0,json.dumps(self.payload()),'')
