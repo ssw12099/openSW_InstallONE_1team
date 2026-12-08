@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import sqlite3
 import uuid
-from .models import default_programs, profile_data, launch_info
+from .models import default_programs, profile_data, launch_info, program_group_id
 
 
 class Conflict(ValueError):
@@ -39,6 +39,10 @@ class Store:
                   device_uuid TEXT UNIQUE NOT NULL, host TEXT UNIQUE NOT NULL, data TEXT NOT NULL,
                   revision INTEGER NOT NULL, readiness TEXT NOT NULL DEFAULT '{}', UNIQUE(lab_id,seat));
                 CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY, data TEXT NOT NULL, revision INTEGER NOT NULL);
+                -- Preserve each registered release, including its installer/scope metadata.
+                CREATE TABLE IF NOT EXISTS program_versions(profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+                  version TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(profile_id,version));
+                CREATE TABLE IF NOT EXISTS program_choices(group_id TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE);
                 CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY, lab_id TEXT, version INTEGER NOT NULL,
                   messages TEXT NOT NULL, state TEXT NOT NULL, response TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS plans(id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL,
@@ -59,6 +63,9 @@ class Store:
             db.execute('INSERT OR IGNORE INTO profiles VALUES(?,?,1)', ('python-lab', dump(profile_data())))
             for profile in default_programs('mock' if demo else 'ssh'):
                 db.execute('INSERT OR IGNORE INTO profiles VALUES(?,?,1)', (profile['id'], dump(profile)))
+            # Idempotent migration: import currently registered versions, not guesses about lost releases.
+            for row in db.execute('SELECT data FROM profiles').fetchall():
+                self.remember_version(db, json.loads(row['data']))
             if demo and not db.execute('SELECT 1 FROM labs UNION ALL SELECT 1 FROM archived_labs').fetchone():
                 db.execute('INSERT INTO labs VALUES(?,?)', ('demo', '모의 실습실'))
                 for seat in range(1, 5):
@@ -128,15 +135,107 @@ class Store:
         return {**json.loads(row['data']), 'revision': row['revision']}
 
     @staticmethod
-    def profiles(db):
+    def all_profiles(db):
         return [{**json.loads(row['data']), 'revision': row['revision']}
                 for row in db.execute('SELECT * FROM profiles ORDER BY id')]
+
+    @staticmethod
+    def remember_version(db, profile):
+        data = {k: v for k, v in profile.items() if k != 'revision'}
+        db.execute('INSERT INTO program_versions VALUES(?,?,?) ON CONFLICT(profile_id,version) DO UPDATE SET data=excluded.data',
+                   (data['id'], data['version'], dump(data)))
+
+    @classmethod
+    def active_groups(cls, db):
+        groups = {}
+        for profile in cls.all_profiles(db):
+            group = program_group_id(profile)
+            groups.setdefault(group, []).append(profile)
+        choices = dict(db.execute('SELECT group_id,profile_id FROM program_choices'))
+        return [(group, next((p for p in members if p['id'] == choices.get(group)), members[0]), members)
+                for group, members in groups.items()]
+
+    @classmethod
+    def profiles(cls, db):
+        # Only the selected profile per product is available to the AI and installation UI.
+        result = []
+        for group, active, _ in cls.active_groups(db):
+            if group == 'python':
+                active = {**active, 'aliases': list(dict.fromkeys([*active.get('aliases', []), 'Python', '파이썬']))}
+            result.append(active)
+        return result
+
+    @classmethod
+    def program_groups(cls, db):
+        result = []
+        for group, active, members in cls.active_groups(db):
+            variants = []
+            for member in members:
+                stored = {r['version']: json.loads(r['data']) for r in db.execute(
+                    'SELECT version,data FROM program_versions WHERE profile_id=? ORDER BY version', (member['id'],))}
+                stored[member['version']] = {k: v for k, v in member.items() if k != 'revision'}
+                variants.extend(stored.values())
+            variants.sort(key=lambda p: (p['id'], p['version']))
+            result.append(dict(id=group, name='Python' if group == 'python' else active['name'],
+                               active_profile_id=active['id'], active_version=active['version'], versions=variants))
+        return result
+
+    @classmethod
+    def register_version(cls, db, profile):
+        group = program_group_id(profile)
+        old_active = next((p for g, p, _ in cls.active_groups(db) if g == group), None)
+        row = db.execute('SELECT data FROM profiles WHERE id=?', (profile['id'],)).fetchone()
+        if row:
+            old = json.loads(row['data'])
+            cls.remember_version(db, old)
+            # Preserve built-in metadata and known dependencies when editing a release.
+            if old.get('builtin'):
+                profile = {**profile, 'builtin': True,
+                           'aliases': list(dict.fromkeys([*old.get('aliases', []), *profile.get('aliases', [])]))}
+                if old.get('dependencies'):
+                    profile['dependencies'] = old['dependencies']
+                    profile['reuse'] = old['reuse']
+        db.execute('INSERT INTO profiles VALUES(?,?,1) ON CONFLICT(id) DO UPDATE SET data=excluded.data,revision=profiles.revision+1',
+                   (profile['id'], dump(profile)))
+        cls.remember_version(db, profile)
+        cls.set_group_choice(db, group, profile['id'], old_active)
+        if profile['id'] == 'python-lab':
+            db.execute("UPDATE devices SET readiness='{}'")
+        return profile
+
+    @staticmethod
+    def set_group_choice(db, group, profile_id, old_active):
+        if old_active and old_active['id'] != profile_id:
+            # Invalidate pending plans created under the previous default, even across package IDs.
+            db.execute('UPDATE profiles SET revision=revision+1 WHERE id=?', (old_active['id'],))
+        db.execute('INSERT INTO program_choices VALUES(?,?) ON CONFLICT(group_id) DO UPDATE SET profile_id=excluded.profile_id',
+                   (group, profile_id))
+
+    @classmethod
+    def select_version(cls, db, choice, mode):
+        groups = cls.program_groups(db)
+        group = next((g for g in groups if g['id'] == choice.group_id), None)
+        selected = next((p for p in group['versions'] if p['id'] == choice.profile_id and p['version'] == choice.version), None) if group else None
+        if not selected:
+            raise ValueError('이 프로그램에 등록된 버전을 선택하세요.')
+        if mode == 'ssh' and selected.get('catalog_mode') == 'mock':
+            raise ValueError('체험용 버전은 실제 운영에 사용할 수 없습니다. 실제 운영에서 다시 등록하세요.')
+        if group['active_profile_id'] == choice.profile_id and group['active_version'] == choice.version:
+            return selected
+        old_active = cls.profile(db, group['active_profile_id'])
+        current = cls.profile(db, choice.profile_id)
+        cls.remember_version(db, current)
+        db.execute('UPDATE profiles SET data=?,revision=revision+1 WHERE id=?', (dump(selected), choice.profile_id))
+        cls.set_group_choice(db, choice.group_id, choice.profile_id, old_active)
+        if choice.profile_id == 'python-lab':
+            db.execute("UPDATE devices SET readiness='{}'")
+        return selected
 
     def catalog(self):
         with self.connect() as db:
             return {'labs': [dict(r) for r in db.execute('SELECT * FROM labs ORDER BY name')],
                     'archived_labs': [dict(r) for r in db.execute('SELECT * FROM archived_labs ORDER BY name')],
-                    'devices': self.devices(db), 'profile': self.profile(db), 'profiles': self.profiles(db),
+                    'devices': self.devices(db), 'profile': self.profile(db), 'profiles': self.profiles(db), 'program_groups': self.program_groups(db),
                     'layouts': {r['lab_id']: json.loads(r['data']) for r in db.execute('SELECT * FROM lab_layouts')},
                     'program_requests': [dict(r) for r in db.execute('SELECT * FROM program_requests ORDER BY created DESC LIMIT 100')]}
 

@@ -18,6 +18,10 @@ from installone.desktop_keys import AccessKeyWindow
 from installone.security import OperatorAuth, operator_path, private_directory, protect
 from installone.settings import ASSETS, ROOT, Settings
 from server import build_server
+from installone.monitor_network import monitor_addresses
+from installone.monitor_deploy import (
+    ensure_monitor_certificate,
+)
 
 CONFIG = ROOT / 'runtime/launcher.json'
 KEY_GUIDE = 'https://docs.mindlogic.ai/docs/hallym-ac/api-gateway/getting-started/authentication'
@@ -81,11 +85,13 @@ class Desktop:
         self.url, self.opened, self.closing = '', False, False
         config = load_config()
         self.real_setup_complete = config.get('real_setup_complete', False)
+        self.monitor_enabled = tk.BooleanVar(value=config.get('monitor_enabled') is True)
+        self.monitor_host = tk.StringVar(value=config.get('monitor_host', ''))
         self.mode, self.db = tk.StringVar(value='실제 운영' if config['mode'] == 'ssh' else '체험'), tk.StringVar(value=config['db'])
         self.status = tk.StringVar(value='사용 모드를 확인하고 서버 시작을 누르세요. 준비가 끝나면 관리 화면이 열립니다.')
         root.title('InstallONE')
-        root.geometry('760x540')
-        root.minsize(740, 510)
+        root.geometry('780x740')
+        root.minsize(760, 700)
         style = ttk.Style(root)
         style.configure('.', font=('맑은 고딕', 10))
         frame = ttk.Frame(root, padding=24)
@@ -97,6 +103,7 @@ class Desktop:
         ttk.Label(row, text='사용 모드').pack(side='left', padx=(0, 12))
         self.modes = ttk.Combobox(row, textvariable=self.mode, values=['체험', '실제 운영'], state='readonly', width=15)
         self.modes.pack(side='left')
+
         self.modes.bind('<<ComboboxSelected>>', lambda _: self.db.set('runtime/ssh.sqlite3' if self.mode.get() == '실제 운영' else 'runtime/mock.sqlite3'))
         ttk.Label(frame, text='사용할 기록 파일 (실습실·PC·작업·채팅)', font=('맑은 고딕', 10, 'bold')).pack(anchor='w', pady=(18, 5))
         ttk.Label(frame, textvariable=self.db, wraplength=590).pack(anchor='w')
@@ -188,6 +195,16 @@ class Desktop:
             else:
                 messagebox.showerror('기록 선택', 'runtime 안의 작업 기록 파일을 선택하세요. 백업은 기록 복원 버튼을 사용하세요.', parent=self.root)
 
+    def selected_monitor_host(self):
+        host = self.monitor_host.get()
+
+        if not host or host not in monitor_addresses():
+            raise ValueError(
+                '대상 VM과 통신 가능한 관리 PC IP 주소를 선택하세요.'
+            )
+
+        return host
+
     def controls(self, running):
         self.modes.configure(state='disabled' if running else 'readonly')
         self.choose.configure(state='disabled' if running else 'normal')
@@ -195,6 +212,7 @@ class Desktop:
         self.stop_button.configure(state='normal' if running else 'disabled')
         for button in self.offline_buttons:
             button.configure(state='disabled' if running else 'normal')
+
 
     def start(self):
         if self.thread and self.thread.is_alive():
@@ -225,12 +243,31 @@ class Desktop:
                 self.status.set('2/2 · HAI-GPT 연결 설정을 저장하면 시작합니다.')
                 self.ai_settings(start_after_save=True, first_setup=True)
             return
+        monitor_host = None
+
+        if real and self.monitor_enabled.get():
+            try:
+                monitor_host = self.selected_monitor_host()
+                ensure_monitor_certificate(monitor_host)
+            except Exception as exc:
+                messagebox.showerror(
+                    '모니터링 준비 실패',
+                    str(exc),
+                    parent=self.root,
+                )
+                return
+
         self.controls(True)
         self.opened, self.server = False, None
         self.status.set('설정과 기록을 확인하고 관리 화면을 준비하고 있어요.')
         def run():
             try:
-                self.server, self.url = build_server(path, 'haigpt' if real else 'mock', 'ssh' if real else 'mock')
+                self.server, self.url = build_server(
+                    path,
+                    'haigpt' if real else 'mock',
+                    'ssh' if real else 'mock',
+                    monitor_host=monitor_host,
+                )
                 self.server.run()
             except (Exception, SystemExit) as exc:
                 self.messages.put(str(exc) or '서버 시작에 실패했습니다. runtime/desktop.log를 확인하세요.')
@@ -310,7 +347,14 @@ class Desktop:
         try:
             path = self.path()
             private_directory(path.parent)
-            dialog = AccessKeyWindow(self.root, Settings(executor='ssh'), path, first_setup=first_setup)
+            def remember(address):
+                config = load_config()
+                config.update(monitor_host=address, monitor_enabled=True)
+                AccessKeyWindow.write_file(CONFIG, json.dumps(config).encode('utf-8'))
+                self.monitor_host.set(address)
+                self.monitor_enabled.set(True)
+
+            dialog = AccessKeyWindow(self.root, Settings(executor='ssh'), path, first_setup=first_setup, saved_address=self.monitor_host.get(), on_prepared=remember)
             self.root.wait_window(dialog)
             return dialog.completed if first_setup else True
         except (OSError, ValueError, RuntimeError) as exc:
@@ -363,7 +407,7 @@ class Desktop:
                 self.opened = True
                 try:
                     temporary = CONFIG.with_suffix('.tmp')
-                    temporary.write_text(json.dumps({'mode': 'ssh' if self.mode.get() == '실제 운영' else 'mock', 'db': str(self.path().relative_to(ROOT)), 'real_setup_complete': self.real_setup_complete}), encoding='utf-8')
+                    temporary.write_text(json.dumps({'mode': 'ssh' if self.mode.get() == '실제 운영' else 'mock', 'db': str(self.path().relative_to(ROOT)), 'real_setup_complete': self.real_setup_complete, 'monitor_host': self.monitor_host.get(), 'monitor_enabled': self.monitor_enabled.get()}), encoding='utf-8')
                     protect(temporary)
                     temporary.replace(CONFIG)
                 except (OSError, ValueError) as exc:

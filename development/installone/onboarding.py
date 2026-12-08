@@ -35,6 +35,10 @@ class KitRequest(SetupInput):
 
 
 class Enrollment(Device):
+    monitor_public_key: str | None = Field(
+        default=None,
+        pattern=r'^[A-Za-z0-9+/]{43}=$',
+    )
     user: str = Field(pattern=r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$')
     host_key: str = Field(pattern=r'^ssh-ed25519 [A-Za-z0-9+/]{68}$')
     controller_key: str | None = Field(default=None, pattern=r'^ssh-ed25519 [A-Za-z0-9+/]{68}$')
@@ -117,7 +121,10 @@ def create_controller_key(settings, runner=subprocess.run):
     return {'key_id': identifier}
 
 
-def kit(settings, controller_ip, runner=subprocess.run, *, mode='prepare', key_id='controller_ed25519', previous_key_id=None):
+KIT_DATA = '_internal/pc-setup'
+
+
+def kit(settings, controller_ip, runner=subprocess.run, *, mode='prepare', key_id='controller_ed25519', previous_key_id=None, monitor_host=None):
     request = KitRequest(controller_ip=controller_ip, mode=mode, key_id=key_id, previous_key_id=previous_key_id)
     controller_ip = request.controller_ip
     if controller_ip not in local_addresses():
@@ -156,8 +163,23 @@ def kit(settings, controller_ip, runner=subprocess.run, *, mode='prepare', key_i
             for name in executable.namelist():
                 if name.startswith(('/', '\\')) or '..' in name.replace('\\', '/').split('/'):
                     raise ValueError('준비 EXE의 파일 경로가 올바르지 않습니다.')
-                archive.writestr(name, executable.read(name))
-        archive.writestr('setup.json', json.dumps(configuration))
+                if name != 'build.json':
+                    archive.writestr(name, executable.read(name))
+        if monitor_host is not None:
+            if mode != 'prepare':
+                raise ValueError(
+                    'Monitoring requires PC preparation mode.'
+                )
+
+            if monitor_host != controller_ip:
+                raise ValueError(
+                    'Monitoring and controller addresses must match.'
+                )
+
+            from .monitor_bundle import write_monitor_bundle
+            write_monitor_bundle(archive, monitor_host, prefix=KIT_DATA + '/')
+
+        archive.writestr(KIT_DATA + '/setup.json', json.dumps(configuration))
         entry = 'InstallONE-PC-Setup.exe'
         archive.writestr('먼저 읽어주세요.txt', f'승인된 대상 PC에서 ZIP 전체를 새 폴더에 풀고 {entry}를 관리자 권한으로 실행하세요.\n관리 PC에서 실행하지 마세요. 좌석 번호 입력 후 연결 설정 변경에 동의해야 진행합니다.\n생성된 pc-번호.json을 USB로 회수한 뒤 InstallONE에서 등록합니다.\n관리 PC 추가 모드는 최초 준비를 실행한 Windows 계정에서 실행하세요. 기존 관리 PC의 키와 허용 주소는 유지합니다.\n실패 시 일부 Windows 설정이 남을 수 있습니다.\n')
     if mode == 'revoke_controller':
@@ -242,8 +264,29 @@ def enroll(settings, store, lab, body):
                 if existing and Path(existing['identity_file']).resolve() == owned[item.revoked_key].resolve():
                     del credentials[alias]
             else:
-                records.append(Device(**{**item.model_dump(exclude={'user', 'host_key', 'controller_key', 'revoked_key', 'controller_keys'}), 'credential_id': alias}))
+                records.append(Device(**{**item.model_dump(exclude={'user', 'host_key', 'controller_key', 'revoked_key', 'controller_keys', 'monitor_public_key'}), 'credential_id': alias}))
                 credentials[alias] = dict(user=item.user, identity_file=str(key.resolve()), known_hosts=str(known.resolve()))
+
+                if item.monitor_public_key is not None:
+                    import base64
+
+                    public = base64.b64decode(
+                        item.monitor_public_key,
+                        validate=True,
+                    )
+
+                    if (
+                        len(public) != 32
+                        or base64.b64encode(public).decode('ascii')
+                        != item.monitor_public_key
+                    ):
+                        raise ValueError(
+                            'Invalid monitoring public key.'
+                        )
+
+                    credentials[alias]['monitor_public_key'] = (
+                        item.monitor_public_key
+                    )
             if item.controller_keys is not None:
                 from .storage import now
                 reports[item.device_uuid] = {'fingerprints': [key_fingerprint(public) for public in item.controller_keys], 'reported_at': now(),
