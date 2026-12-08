@@ -5,13 +5,15 @@ export const LIMITS = { cols: 30, rows: 40 };
 
 // Column patterns per template: null marks an aisle column.
 const TEMPLATES = {
-  // 왼쪽 벽 줄 · 통로 · 가운데 두 줄(등을 맞댐) · 통로 · 오른쪽 벽 줄. Numbers run front to back, line by line.
-  four: { lines: 4, columns: [0, 2, 3, 5], cols: 6, order: 'line' },
-  // 양옆 2칸씩: 가로 5칸 중 왼쪽 2칸 · 가운데 통로 · 오른쪽 2칸, 세로 8줄(PC가 더 많으면 줄을 늘림).
+  // 왼쪽 벽 줄 · 통로 · 가운데 두 줄(등을 맞댐) · 통로 · 오른쪽 벽 줄, 가로 6칸 · 세로 10줄(PC가 더 많으면 줄을 늘림).
+  // Numbers run front to back, line by line.
+  four: { lines: 4, columns: [0, 2, 3, 5], cols: 6, minRows: 10, order: 'line' },
+  // 양옆 2칸씩: 가로 5칸 중 왼쪽 2칸 · 가운데 통로 · 오른쪽 2칸, 세로 10줄(PC가 더 많으면 줄을 늘림).
   // Numbers run left to right, front row first.
-  sides: { lines: 4, columns: [0, 1, 3, 4], cols: 5, minRows: 8, order: 'row' },
+  sides: { lines: 4, columns: [0, 1, 3, 4], cols: 5, minRows: 10, order: 'row' },
 };
 
+// Rows grow with the PC count up to LIMITS.rows (4 lines x 40 rows = 160 PCs); seats past that stay unplaced (the tray).
 export function templateLayout(kind, seats) {
   const t = TEMPLATES[kind];
   if (!t) throw new Error(`unknown template: ${kind}`);
