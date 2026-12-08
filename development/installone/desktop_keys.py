@@ -52,7 +52,7 @@ class AccessKeyWindow(tk.Toplevel):
                   '준비 ZIP에는 공개키만 포함됩니다.', wraplength=850).pack(anchor='w', pady=8)
         self.key_id, self.previous, self.address = tk.StringVar(), tk.StringVar(), tk.StringVar(value=saved_address)
         self.purpose = tk.StringVar(value=next(iter(PURPOSES)))
-        self.include_monitor = tk.BooleanVar(value=False)
+        self.include_monitor = tk.BooleanVar(value=True)
         self.fingerprint, self.notice = tk.StringVar(), tk.StringVar()
         ttk.Label(frame, text='관리 PC 키').pack(anchor='w')
         self.keys = ttk.Combobox(frame, textvariable=self.key_id, state='readonly')
@@ -76,14 +76,14 @@ class AccessKeyWindow(tk.Toplevel):
         self.addresses = ttk.Combobox(fields, textvariable=self.address, state='readonly')
         self.addresses.grid(row=1, column=1, sticky='ew')
 
-        ttk.Checkbutton(
-            fields,
-            text='화면 모니터링 프로그램 포함',
-            variable=self.include_monitor,
-        ).grid(
-            row=2, column=0, columnspan=2,
-            sticky='w', pady=(8, 0),
-        )
+        self.monitor_options = ttk.Frame(fields, padding=(10, 6), relief='solid', borderwidth=1)
+        self.monitor_options.grid(row=2, column=0, columnspan=2, sticky='ew', pady=(10, 0))
+        ttk.Style(self).configure('MonitorSetup.TCheckbutton', font=('맑은 고딕', 12, 'bold'), padding=(2, 4))
+        ttk.Checkbutton(self.monitor_options, text='대상 PC에 화면 모니터링 프로그램 설치',
+                        variable=self.include_monitor, style='MonitorSetup.TCheckbutton').pack(anchor='w')
+        ttk.Label(self.monitor_options, wraplength=720,
+                  text='화면 공유는 대상 PC 사용자가 동의한 후에 시작됩니다.\n'
+                       '프로그램 설치 관리만 사용할 PC라면 체크를 해제하세요.').pack(anchor='w', padx=6)
         ttk.Label(frame, text='대상 PC와 통신할 수 있는 관리 PC 주소를 선택하세요. 고정 주소 또는 DHCP 예약으로 유지하세요.',
                   wraplength=850).pack(anchor='w', pady=6)
         ttk.Label(frame, text='교체할 이전 키 · 키 교체할 때만 선택').pack(anchor='w')
@@ -150,6 +150,10 @@ class AccessKeyWindow(tk.Toplevel):
         self.show_key()
 
     def show_purpose(self):
+        if PURPOSES[self.purpose.get()] == 'prepare':
+            self.monitor_options.grid()
+        else:
+            self.monitor_options.grid_remove()
         self.previous_keys.configure(state='readonly' if PURPOSES[self.purpose.get()] == 'rotate_controller' else 'disabled')
 
     def show_key(self):
@@ -219,16 +223,7 @@ class AccessKeyWindow(tk.Toplevel):
             initialfile='InstallONE-PC-setup.zip', defaultextension='.zip', filetypes=[('준비 도구 ZIP', '*.zip')])
         if not destination:
             return
-        monitor_host = None
-
-        if self.include_monitor.get():
-            if mode != 'prepare':
-                raise ValueError(
-                    '모니터링은 새 PC 준비 모드에서만 추가할 수 있습니다.'
-                )
-
-            monitor_host = address
-
+        monitor_host = address if mode == 'prepare' and self.include_monitor.get() else None
         content = kit(
             self.settings,
             address,

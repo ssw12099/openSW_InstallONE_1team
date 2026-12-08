@@ -58,6 +58,8 @@ class DesktopKeyTests(unittest.TestCase):
             self.window.export_public()
         self.assertEqual((self.folder / 'export.pub').read_text().strip(), self.new)
         self.window.address.set('192.168.50.2')
+        self.assertTrue(self.window.include_monitor.get())
+        self.window.include_monitor.set(False)
         self.window.previous.set('controller_old')
         with patch('installone.onboarding.local_addresses', return_value=['192.168.50.2']), \
              patch('installone.onboarding.ASSETS', self.folder), \
@@ -76,6 +78,27 @@ class DesktopKeyTests(unittest.TestCase):
                     self.assertTrue(all(b'PRIVATE-NOT-FOR-EXPORT' not in archive.read(name) for name in archive.namelist()))
         self.assertIn(key_fingerprint(self.new), self.window.info['revocations'])
         self.assertEqual(self.window.info['reports'], {}, 'Saving the revoke tool does not confirm revocation')
+
+    def test_monitoring_default_applies_only_to_new_pc_setup(self):
+        from installone.desktop_keys import PURPOSES
+        self.window.key_id.set('controller_new')
+        destination = self.folder / 'prepare.zip'
+        with patch('installone.desktop_keys.kit', return_value=b'fixture') as kit, \
+             patch('installone.desktop_keys.filedialog.asksaveasfilename', return_value=str(destination)):
+            self.window.save_kit()
+            self.assertEqual(kit.call_args.kwargs['monitor_host'], self.window.address.get())
+            other_purpose = next(title for title, mode in PURPOSES.items() if mode == 'add_controller')
+            self.window.purpose.set(other_purpose)
+            self.window.show_purpose()
+            self.assertFalse(self.window.monitor_options.winfo_manager())
+            self.window.save_kit()
+            self.assertIsNone(kit.call_args.kwargs['monitor_host'])
+            self.window.purpose.set(next(iter(PURPOSES)))
+            self.window.show_purpose()
+            self.assertEqual(self.window.monitor_options.winfo_manager(), 'grid')
+            self.window.include_monitor.set(False)
+            self.window.save_kit()
+            self.assertIsNone(kit.call_args.kwargs['monitor_host'])
 
     def test_cancel_and_invalid_selections_do_not_generate_tools(self):
         from installone.desktop_keys import PURPOSES
