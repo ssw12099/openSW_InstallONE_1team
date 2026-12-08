@@ -1,5 +1,5 @@
 """Test monitoring launcher controls without network or AI calls."""
-import io
+import gc
 from pathlib import Path
 import sys
 import tempfile
@@ -21,7 +21,7 @@ class MonitorDesktopTests(unittest.TestCase):
         self.path = Path(folder).resolve()
         self.root = tk.Tk()
         self.root.withdraw()
-        self.addCleanup(self.root.destroy)
+        self.addCleanup(self.close_gui)
         def mock(name, **kwargs):
             return self.stack.enter_context(patch.object(desktop, name, **kwargs))
         mock('ROOT', new=self.path)
@@ -38,6 +38,7 @@ class MonitorDesktopTests(unittest.TestCase):
         self.network = self.stack.enter_context(patch.object(desktop.socket, 'socket'))
         self.network.return_value.__enter__.return_value.connect_ex.return_value = 1
         self.thread = self.stack.enter_context(patch.object(desktop.threading, 'Thread'))
+        self.addCleanup(self.thread.reset_mock)
         self.confirm = self.stack.enter_context(patch.object(desktop.messagebox, 'askyesno', return_value=True))
         self.info = self.stack.enter_context(patch.object(desktop.messagebox, 'showinfo'))
         self.error = self.stack.enter_context(patch.object(desktop.messagebox, 'showerror'))
@@ -47,6 +48,11 @@ class MonitorDesktopTests(unittest.TestCase):
             return_value=['192.168.120.1', '192.168.56.1'],
         )
         self.app = desktop.Desktop(self.root)
+
+    def close_gui(self):
+        self.root.destroy()
+        self.app = self.root = None
+        gc.collect()
 
     def real(self, enabled=True):
         self.app.mode.set('실제 운영')

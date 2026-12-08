@@ -1,4 +1,5 @@
 """Exercise launcher ownership without starting external services or opening windows."""
+import gc
 from pathlib import Path
 import sys
 import tempfile
@@ -9,6 +10,10 @@ from unittest.mock import Mock, patch
 
 @unittest.skipUnless(sys.platform == 'win32', 'Windows operator launcher')
 class DesktopTests(unittest.TestCase):
+    def setUp(self):
+        # Collect destroyed Tk objects before a later test starts a worker thread.
+        self.addCleanup(gc.collect)
+
     def test_browser_and_password_reset_use_selected_mode(self):
         import tkinter as tk
         import desktop
