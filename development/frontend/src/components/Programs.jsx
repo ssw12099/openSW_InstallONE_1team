@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Search, Package, Plus, Check } from 'lucide-react';
+import ProgramIcon from './ProgramIcon';
 import { api, scopeName } from '../api';
 const optionKey = p => JSON.stringify([p.id, p.version]);
 const engineName = p => p.engine === 'winget' ? (p.catalog_mode === 'mock' ? 'WinGet (체험)' : 'WinGet') : '공식 설치 파일';
@@ -26,7 +27,7 @@ function ProgramCard({ group, pythonProfile, busy, run, refresh, onSaved }) {
   const selected = group.versions.find(p => optionKey(p) === draft) || active;
   const changed = optionKey(selected) !== activeKey;
   return <article className="program-card version-card">
-    <span className="section-icon"><Package size={24}/></span>
+    <span className="section-icon section-icon-program"><ProgramIcon name={group.name} groupId={group.id} packageId={selected.package_id} size={24}/></span>
     <div className="program-card-body">
       <h3>{group.name}</h3><small>등록 버전 {group.versions.length}개</small>
       <label className="program-version-label">배포 버전
@@ -72,7 +73,7 @@ export default function Programs({ catalog, devices, busy, run, refresh, onPCs, 
       {versionMessage && <p className="success-note" role="status">{versionMessage}</p>}
     </section>
     <section className="panel">
-      <div className="panel-heading"><h2><Search size={21}/>새 프로그램 찾기</h2><button className="text-button" aria-expanded={showGuide} aria-controls="program-guide" onClick={() => setShowGuide(!showGuide)}>{showGuide ? '안내 접기' : '사용 방법 보기'}</button></div>
+      <div className="panel-heading"><h2 id="program-search-heading" tabIndex={-1}><Search size={21}/>새 프로그램 찾기</h2><button className="text-button" aria-expanded={showGuide} aria-controls="program-guide" onClick={() => setShowGuide(!showGuide)}>{showGuide ? '안내 접기' : '사용 방법 보기'}</button></div>
       <p className="muted">새 프로그램이나 기존 프로그램의 다른 버전을 검색해 InstallONE에 추가합니다. PC에 이미 설치된 프로그램을 가져오거나 복사하는 기능은 아니에요.</p>
       {showGuide && <div className="setup-grid" id="program-guide">
         <article><span className="step-number">1</span><h3>연결된 PC로 검색하기</h3><p>아래에서 PC 한 대를 선택하고 프로그램 이름을 검색하세요. 선택한 PC가 인터넷의 설치 가능한 프로그램 목록(WinGet)을 검색합니다.</p><p>그 PC에 프로그램이 미리 설치되어 있을 필요는 없어요. PC 연결 준비와 인터넷 연결은 필요합니다.</p><button className="secondary-button" disabled={busy} onClick={onPCs}>PC 연결로 이동</button></article>
@@ -83,7 +84,7 @@ export default function Programs({ catalog, devices, busy, run, refresh, onPCs, 
       {!devices.length && <div className="soft-note">선택한 실습실에 등록된 PC가 없어요. 먼저 PC를 연결하거나 PC가 있는 실습실을 선택하세요. <button className="text-button" disabled={busy} onClick={onPCs}>PC 연결로 이동</button></div>}
       <form className="inline-form" onSubmit={e => { e.preventDefault(); run(async () => { const result = await api('/programs/search', { device_id: searchPC, query }); setItems(result.items); setChosen(null); setMessage(''); }); }}><label className="grow">프로그램 이름<input required minLength={2} maxLength={80} value={query} onChange={e => setQuery(e.target.value)} placeholder="예: Git, Visual Studio Code, VLC"/></label><label>검색에 사용할 PC<select value={searchPC} onChange={e => setSearchPC(e.target.value)}><option value="">PC 선택</option>{devices.map(d => <option key={d.id} value={d.id}>{d.seat}번 PC</option>)}</select></label><button className="primary-button" disabled={busy || !searchPC || query.trim().length < 2}>검색</button></form>
       {items && !items.length && <div className="soft-note">검색 결과가 없어요. 영문 제품명으로 다시 찾거나 아래에 추가 요청을 남겨 주세요.</div>}
-      {items?.length > 0 && <div className="search-results">{items.map(item => <button className={chosen?.package_id === item.package_id ? 'selected' : ''} key={item.package_id} disabled={busy} onClick={() => run(async () => { setChosen(null); const result = await api('/programs/search', { device_id: searchPC, query: item.package_id, exact: true }); const selected = result.items[0]; setChosen(selected); setVersion(selected.versions[0]); setAliases(''); })}><Package size={20}/><span><strong>{item.name}</strong><small>{item.package_id}</small></span><Plus size={18}/></button>)}</div>}
+      {items?.length > 0 && <div className="search-results">{items.map(item => <button className={chosen?.package_id === item.package_id ? 'selected' : ''} key={item.package_id} disabled={busy} onClick={() => run(async () => { setChosen(null); const result = await api('/programs/search', { device_id: searchPC, query: item.package_id, exact: true }); const selected = result.items[0]; setChosen(selected); setVersion(selected.versions[0]); setAliases(''); })}><ProgramIcon name={item.name} packageId={item.package_id} size={20} fallback={<Package size={20}/>}/><span><strong>{item.name}</strong><small>{item.package_id}</small></span><Plus size={18}/></button>)}</div>}
       {chosen && <form className="register-program" onSubmit={e => { e.preventDefault(); run(async () => { await api('/programs', { name: chosen.name, package_id: chosen.package_id, version, scope, aliases: aliases.split(',').map(s => s.trim()).filter(Boolean) }); await refresh(); setMessage(`${chosen.name}을 등록했습니다. 기본 배포 버전으로 설정했습니다. 이전 등록 버전은 카드에서 다시 선택할 수 있어요.`); setChosen(null); }); }}><h3>{chosen.name} 등록</h3><div className="form-grid"><label>설치할 버전<select value={version} onChange={e => setVersion(e.target.value)}>{chosen.versions.map(v => <option key={v}>{v}</option>)}</select></label><label>누가 사용하나요?<select value={scope} onChange={e => setScope(e.target.value)}><option value="machine">모든 사용자</option><option value="remote_user">원격 관리 계정만</option></select></label><label>다른 이름 (선택)<input value={aliases} onChange={e => setAliases(e.target.value)} placeholder="예: 깃, 버전 관리 도구"/></label></div><p className="muted">이름·배포자·버전과 사용 조건을 확인한 후 등록하세요. 설치 목록과 버전은 자동 확인하며, 프로그램 실행과 학생 계정 사용은 별도 확인이 필요합니다.</p><button className="primary-button" disabled={busy}><Check size={16}/>{mock ? '체험용으로 등록' : '이 프로그램 등록'}</button></form>}
       {message && <p className="success-note" role="status">{message}</p>}
     </section>

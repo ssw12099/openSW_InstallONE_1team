@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, ArrowUp, Bot, Check, Package, SquarePen, LoaderCircle, CircleAlert } from 'lucide-react';
+import { ArrowRight, ArrowUp, Bot, Check, Code, Coffee, Cpu, GitBranch, Package, Plus, SquarePen, Terminal, LoaderCircle, CircleAlert } from 'lucide-react';
 import { api, date, label, scopeName } from '../api';
 import Transcript from './Transcript';
+const STARTER_ICONS = [[/python/i, Terminal], [/arduino/i, Cpu], [/eclipse/i, Coffee], [/git/i, GitBranch], [/code/i, Code]];
+const starterIcon = name => STARTER_ICONS.find(([pattern]) => pattern.test(name))?.[1] || Package;
 export default function Conversation({ lab, profiles, devices, conversation, draft, setDraft, sendTurn, turnState, busy, run, onJob, onViewJob, onPrograms, job, refresh, onNew, aiMode }) {
   const inputRef = useRef(null);
   const [checking, setChecking] = useState(null);
@@ -68,7 +70,7 @@ export default function Conversation({ lab, profiles, devices, conversation, dra
     <header className="chat-header"><span className="chat-avatar" aria-hidden="true"><Bot size={26}/></span><div><h2>InstallONE <span>{aiMode === 'mock' ? '체험' : 'AI'}</span></h2><p>설치부터 문제 해결까지, 함께 도와드릴게요.</p></div>{(conversation || job) && <button className="icon-button" aria-label="새 요청" title="새 대화 시작" disabled={busy || waiting} onClick={() => run(reset)}><SquarePen size={19}/></button>}</header>
     {job && <div className="job-context"><details><summary>{job.plan.profile.name} · {job.results.length}대 {job.mode === 'mock' ? '체험 작업' : '설치 작업'}</summary><p>{date(job.created)}에 시작한 작업</p><p>이 작업에 저장된 결과: {job.results.map(r => `${r.seat}번 ${label(r.status)}`).join(' · ')}</p><p>질문을 보내면 이후 같은 PC·프로그램의 작업 결과도 확인합니다. 저장된 기록을 읽으며, PC를 실시간 점검하거나 설정을 바꾸지는 않습니다.</p></details><button className="text-button" onClick={() => onViewJob(job.id)}>작업 결과 보기 <ArrowRight size={15}/></button></div>}
     <Transcript messages={messages.length ? messages : [{ role: 'assistant', content: job ? '이 작업에 대해 궁금한 점을 말씀해 주세요. 저장된 결과를 함께 보며 다음에 할 일을 찾아볼게요.' : '안녕하세요! InstallONE이에요.\n어떤 수업을 준비하고 계신가요? 필요한 프로그램이나 막힌 상황을 편하게 이야기해 주세요.' }]} pending={waiting} highlightLast={turnState?.status === 'complete'}>
-    {!conversation && !job && <div className="suggestions chat-starters"><span>이렇게 시작해 보세요</span>{profiles.slice(0,5).map(p => <button key={p.id} disabled={busy || waiting} onClick={() => { saveDraft(`전체 PC에 ${p.name} 설치해 줘`); inputRef.current.focus(); }}><Package size={14}/>{p.name.replace(' 실습환경','')}</button>)}<button onClick={onPrograms}>+ 다른 프로그램</button></div>}
+    {!conversation && !job && <div className="suggestions chat-starters"><span>이렇게 시작해 보세요</span>{profiles.slice(0,5).map(p => { const Icon = starterIcon(p.name); return <button key={p.id} disabled={busy || waiting} onClick={() => { saveDraft(`전체 PC에 ${p.name} 설치해 줘`); inputRef.current.focus(); }}><Icon size={20} aria-hidden="true"/>{p.name.replace(' 실습환경','').replace('Visual Studio Code','VS Code')}</button>; })}<button className="more" onClick={onPrograms}><Plus size={20} aria-hidden="true"/>다른 프로그램</button></div>}
     {turnState?.status === 'error' && <div className="turn-feedback error" role="alert">답변을 받지 못했어요. 입력한 내용을 확인한 뒤 다시 보내 주세요.</div>}
     {job?.results.some(r => ['needs_review', 'checking'].includes(r.status)) && <div className="blocked-install" role="status">
       <h3><CircleAlert size={21} aria-hidden="true"/>이전 작업 확인이 먼저 필요해요</h3>

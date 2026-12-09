@@ -25,6 +25,11 @@ export default function LayoutEditor({ lab, devices, saved, busy, run, refresh }
   function place(seat, cell) {
     change(placeSeat(current, seat, cell), `${seat}번 PC를 ${Math.floor(cell / current.cols) + 1}번째 줄 ${cell % current.cols + 1}번째 칸에 놓았습니다.`);
   }
+  function autoLayout(kind, message) {
+    const next = templateLayout(kind, seats);
+    const left = seats.length - Object.keys(next.cells).length;
+    change(next, message + (left ? ` 세로 줄 한도(${LIMITS.rows}줄)를 넘는 PC ${left}대는 '배치 안 된 PC'에 남겨 두었습니다.` : ''));
+  }
   function resize(cols, rows) {
     const next = resizeLayout(current, clamp(cols, LIMITS.cols), clamp(rows, LIMITS.rows));
     const back = Object.keys(current.cells).length - Object.keys(next.cells).length;
@@ -52,10 +57,10 @@ export default function LayoutEditor({ lab, devices, saved, busy, run, refresh }
   return <section className="panel layout-editor" aria-label="좌석 배치 편집">
     <div className="panel-heading"><span className="section-icon"><LayoutGrid size={20}/></span><h2>좌석 배치</h2>
       <span className={`layout-state${dirty ? ' unsaved' : ''}`}>{!saved ? '아직 저장하지 않음' : dirty ? '저장하지 않은 변경 있음' : '저장됨'}</span></div>
-    <p className="muted">실제 강의실처럼 PC를 칸에 놓으세요. 위쪽이 교탁이고 빈칸은 통로로 보입니다. 끌어다 놓거나, PC를 누른 뒤 칸을 누르면 옮겨집니다. 놓인 PC끼리는 자리가 바뀝니다.</p>
+    <p className="muted">실제 강의실처럼 PC를 칸에 놓으세요. 위쪽이 교탁이고 빈칸은 통로로 보입니다. 끌어다 놓거나, PC를 누른 뒤 칸을 누르면 옮겨집니다. 놓인 PC끼리는 자리가 바뀝니다. 자동 배치는 PC가 많으면 세로 줄을 늘려 최대 {LIMITS.rows * 4}대까지 채우고, 넘는 PC는 '배치 안 된 PC'에 남깁니다.</p>
     <div className="layout-toolbar">
-      <button className="secondary-button" disabled={busy} onClick={() => change(templateLayout('four', seats), '4줄 틀(벽 · 통로 · 가운데 두 줄 · 통로 · 벽)로 번호순 자동 배치했습니다.')}><Columns3 size={16}/>4줄 자동 배치</button>
-      <button className="secondary-button" disabled={busy} onClick={() => change(templateLayout('sides', seats), '양옆 2칸씩(가로 5칸 · 가운데 통로 · 세로 8줄)으로 번호순 자동 배치했습니다.')}><Columns2 size={16}/>양옆 2칸 자동 배치</button>
+      <button className="secondary-button" disabled={busy} onClick={() => autoLayout('four', '4줄 틀(벽 · 통로 · 가운데 두 줄 · 통로 · 벽, 가로 6칸 · 세로 10줄)로 번호순 자동 배치했습니다.')}><Columns3 size={16}/>4줄 자동 배치</button>
+      <button className="secondary-button" disabled={busy} onClick={() => autoLayout('sides', '양옆 2칸씩(가로 5칸 · 가운데 통로 · 세로 10줄)으로 번호순 자동 배치했습니다.')}><Columns2 size={16}/>양옆 2칸 자동 배치</button>
       <button className="text-button" disabled={busy} onClick={() => change({ ...current, cells: {} }, '모든 PC를 배치 안 된 PC로 옮겼습니다.')}>모두 빼기</button>
       <label>가로 칸{sizeInput('cols', LIMITS.cols)}</label>
       <label>세로 줄{sizeInput('rows', LIMITS.rows)}</label>

@@ -29,7 +29,19 @@ export default function App({ operatorControls }) {
     return ['install', 'monitoring', 'history', 'pcs', 'programs', 'labs'].includes(saved) ? saved : 'install';
   });
   const [conversations, setConversations] = useState([]);
+  const openProgramSearch = useRef(false);
   useEffect(() => { localStorage.setItem('installone-page', page); }, [page]);
+  useEffect(() => {
+    if (page !== 'programs' || !openProgramSearch.current) return;
+    openProgramSearch.current = false;
+    const heading = document.getElementById('program-search-heading');
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView({ block: 'start' });
+  }, [page]);
+  function goToProgramSearch() {
+    openProgramSearch.current = true;
+    setPage('programs');
+  }
   useEffect(() => {
     if (selected) localStorage.setItem('installone-history', selected);
     else localStorage.removeItem('installone-history');
@@ -216,7 +228,7 @@ export default function App({ operatorControls }) {
         {archived && (page !== 'install' || catalog.labs.length > 0) && <section className="panel">삭제한 실습실입니다. 작업 내역에서 기록을 확인하거나 다른 실습실을 선택하세요.</section>}
         {(page === 'pcs' || (page === 'install' && !catalog.labs.length)) && <LabCreate first={page === 'install'} busy={busy} run={run} onCreate={createLab}/>}
         {page === 'install' && catalog.labs.length > 0 && !archived && <div className="install-layout"><div><ol className="steps"><li className={lab ? 'done' : 'current'}><span>1</span>실습실 선택</li><li className={conversation?.status === 'ready' ? 'done' : 'current'}><span>2</span>프로그램 요청</li><li className={conversation?.status === 'ready' ? 'current' : ''}><span>3</span>확인 후 설치</li></ol>
-          {discussionId && labJobs.some(j => j.id === discussionId) && !contextJob ? <div className="panel">작업 결과를 불러오고 있어요…</div> : <Conversation key={`${lab}:${conversation?.conversation_id || contextJob?.id || 'new'}`} lab={lab} aiMode={catalog.server.ai} devices={devices} profiles={catalog.profiles} conversation={conversation} draft={draft} setDraft={setDraft} sendTurn={sendTurn} turnState={turnState} busy={busy || conversation?.status === 'interpreting'} run={run} job={contextJob} refresh={refresh} onViewJob={viewJob} onNew={newConversation} onPrograms={() => setPage('programs')} onJob={async id => { setSelected(id); setConversation(await api('/conversations/' + conversation.conversation_id)); setDiscussionJob(id); await refresh(); viewJob(id); }}/>}
+          {discussionId && labJobs.some(j => j.id === discussionId) && !contextJob ? <div className="panel">작업 결과를 불러오고 있어요…</div> : <Conversation key={`${lab}:${conversation?.conversation_id || contextJob?.id || 'new'}`} lab={lab} aiMode={catalog.server.ai} devices={devices} profiles={catalog.profiles} conversation={conversation} draft={draft} setDraft={setDraft} sendTurn={sendTurn} turnState={turnState} busy={busy || conversation?.status === 'interpreting'} run={run} job={contextJob} refresh={refresh} onViewJob={viewJob} onNew={newConversation} onPrograms={goToProgramSearch} onJob={async id => { setSelected(id); setConversation(await api('/conversations/' + conversation.conversation_id)); setDiscussionJob(id); await refresh(); viewJob(id); }}/>}
           <div className="help-line"><span>새 PC를 연결하시나요?</span><button className="text-button" onClick={() => setPage('pcs')}>처음 한 번만 연결 준비 <ArrowUpRight size={15}/></button></div></div>
           <Seats devices={devices} mock={mock} onManage={() => setPage('pcs')}/></div>}
         {page === 'install' && catalog.labs.length > 0 && !archived && lab && <SeatMap key={lab} devices={devices} saved={catalog.layouts?.[lab]} mock={mock} onUse={putSeatsInRequest} onEdit={() => setPage('pcs')}/>}
