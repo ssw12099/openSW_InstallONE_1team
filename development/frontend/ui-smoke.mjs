@@ -121,7 +121,11 @@ const shot=async name => {const result=await send('Page.captureScreenshot',{form
   })()`);
   assert.equal(oldConfirmation,409,'New request must invalidate the old plan on the server');
 
-  await click('프로그램 관리'); await wait(`document.querySelector('input[placeholder="예: Git, Visual Studio Code, VLC"]')`);
+  await click('다른 프로그램');
+  await wait("document.activeElement.id === 'program-search-heading'");
+  const searchTop = await evaluate('document.activeElement.getBoundingClientRect().top');
+  assert.ok(await evaluate('scrollY > 0') && searchTop >= -1 && searchTop < 420, `Search heading is near the top of the viewport (${searchTop}px)`);
+  await wait(`document.querySelector('input[placeholder="예: Git, Visual Studio Code, VLC"]')`);
   const defaultCards = await evaluate(`[...document.querySelectorAll('.program-card')].map(el=>el.innerText)`);
   assert.equal(defaultCards.length, 5, 'Five defaults must exist before any search or registration');
   for (const name of ['Python 실습환경', 'Git', 'Visual Studio Code', 'Eclipse (JDK 21)', 'Arduino IDE']) {

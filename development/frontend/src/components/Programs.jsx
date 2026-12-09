@@ -73,7 +73,7 @@ export default function Programs({ catalog, devices, busy, run, refresh, onPCs, 
       {versionMessage && <p className="success-note" role="status">{versionMessage}</p>}
     </section>
     <section className="panel">
-      <div className="panel-heading"><h2><Search size={21}/>새 프로그램 찾기</h2><button className="text-button" aria-expanded={showGuide} aria-controls="program-guide" onClick={() => setShowGuide(!showGuide)}>{showGuide ? '안내 접기' : '사용 방법 보기'}</button></div>
+      <div className="panel-heading"><h2 id="program-search-heading" tabIndex={-1}><Search size={21}/>새 프로그램 찾기</h2><button className="text-button" aria-expanded={showGuide} aria-controls="program-guide" onClick={() => setShowGuide(!showGuide)}>{showGuide ? '안내 접기' : '사용 방법 보기'}</button></div>
       <p className="muted">새 프로그램이나 기존 프로그램의 다른 버전을 검색해 InstallONE에 추가합니다. PC에 이미 설치된 프로그램을 가져오거나 복사하는 기능은 아니에요.</p>
       {showGuide && <div className="setup-grid" id="program-guide">
         <article><span className="step-number">1</span><h3>연결된 PC로 검색하기</h3><p>아래에서 PC 한 대를 선택하고 프로그램 이름을 검색하세요. 선택한 PC가 인터넷의 설치 가능한 프로그램 목록(WinGet)을 검색합니다.</p><p>그 PC에 프로그램이 미리 설치되어 있을 필요는 없어요. PC 연결 준비와 인터넷 연결은 필요합니다.</p><button className="secondary-button" disabled={busy} onClick={onPCs}>PC 연결로 이동</button></article>
