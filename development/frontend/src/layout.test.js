@@ -6,7 +6,7 @@ const range = n => Array.from({ length: n }, (_, i) => i + 1);
 
 test('4-line template fills 36 seats front to back, line by line, with aisles empty', () => {
   const layout = templateLayout('four', range(36));
-  assert.deepEqual([layout.cols, layout.rows], [6, 9]);
+  assert.deepEqual([layout.cols, layout.rows], [6, 10]);
   assert.equal(Object.keys(layout.cells).length, 36);
   assert.equal(new Set(Object.values(layout.cells)).size, 36);
   assert.equal(layout.cells['1'], 0);
@@ -18,12 +18,27 @@ test('4-line template fills 36 seats front to back, line by line, with aisles em
   assert.deepEqual([...used].sort(), [0, 2, 3, 5]);
 });
 
-test('sides template fills 2 left + 2 right columns row by row in a 5x8 grid', () => {
+test('4-line template keeps a 6x10 grid for small labs and grows past 40 PCs', () => {
+  assert.deepEqual([templateLayout('four', range(8)).cols, templateLayout('four', range(8)).rows], [6, 10]);
+  assert.equal(templateLayout('four', range(44)).rows, 11);
+});
+
+test('sides template fills 2 left + 2 right columns row by row in a 5x10 grid', () => {
   const layout = templateLayout('sides', range(14));
-  assert.deepEqual([layout.cols, layout.rows], [5, 8]);
+  assert.deepEqual([layout.cols, layout.rows], [5, 10]);
   assert.deepEqual([1, 2, 3, 4, 5, 14].map(s => layout.cells[String(s)]), [0, 1, 3, 4, 5, 16]);
   assert.ok(Object.values(layout.cells).every(cell => cell % 5 !== 2), 'Middle column stays an aisle');
-  assert.deepEqual([templateLayout('sides', range(36)).rows, Object.keys(templateLayout('sides', range(36)).cells).length], [9, 36]);
+  assert.equal(templateLayout('sides', range(36)).rows, 10);
+  const many = templateLayout('sides', range(44));
+  assert.deepEqual([many.rows, Object.keys(many.cells).length], [11, 44]);
+});
+
+test('templates stop at 40 rows; PCs past 160 stay in the unplaced tray', () => {
+  for (const kind of ['four', 'sides']) {
+    const layout = templateLayout(kind, range(170));
+    assert.deepEqual([layout.rows, Object.keys(layout.cells).length], [40, 160], kind);
+    assert.equal(unplaced(layout, range(170)).length, 10, kind);
+  }
 });
 
 test('layoutFor drops removed PCs and reports newly registered ones as unplaced', () => {
