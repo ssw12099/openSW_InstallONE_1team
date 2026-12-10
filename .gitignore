@@ -27,3 +27,6 @@ Thumbs.db
 !/InstallONE-테스트/InstallONE.exe
 !/InstallONE-테스트/_internal/**/*.pyd
 !/InstallONE-테스트/_internal/certifi/cacert.pem
+
+# Local release archives and checksums
+/InstallONE-release/

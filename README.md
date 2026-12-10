@@ -1,23 +1,21 @@
-# InstallONE · 1팀 협업 공간
+# InstallONE
 
 오픈소스SW의 이해 기말 대체 프로젝트 — 실습실 개발환경 설치 서비스.
 팀원: 소선웅, 강건우, 지재헌, 신정빈.
 
-**현재 `main`과 `test`는 개발 변경과 발표·배포 준비 자료를 함께 반영한 동일한 기준입니다.**
+Windows 관리 PC에서 실습실 PC의 프로그램 설치와 작업 이력을 관리합니다. 배포를 준비하는 팀원은 [배포 전 점검표](docs/RELEASE.md)를 확인하세요.
 
 - [기능 상세·프로토타입 리빌딩·Git 협업·시연 대본](docs/presentation/DEMO_GUIDE.md)
 - [사용 서비스와 기술 스택](docs/presentation/TECH_STACK.md)
 - [최종 검증 결과·실행 파일 식별·발표 전 확인](docs/presentation/RELEASE_CHECK.md)
 
-발표 자료에는 자동 검증에서 캡처한 화면 4개를 포함했습니다. 체험 화면, 실제 AI 테스트, 실제 VM 시험의 근거를 구분합니다. 정식 Release나 코드 서명 배포는 아직 아닙니다.
+발표 자료에는 자동 검증에서 캡처한 화면 4개를 포함했습니다. 체험 화면, 실제 AI 테스트, 실제 VM 시험의 근거를 구분합니다. 발표 당시의 검증 범위는 위 기록에서 확인할 수 있습니다.
 
 ## 다운로드하고 시작하기
 
-**[EXE 포함 테스트 ZIP 다운로드](https://github.com/ssw12099/openSW_InstallONE_1team/archive/refs/heads/test.zip)**
+정식 Windows 배포판을 준비 중입니다. 게시 후 [GitHub Releases](https://github.com/ssw12099/openSW_InstallONE_1team/releases)에서 `InstallONE-Windows.zip`을 받을 수 있습니다. 현재 팀 테스트에는 [테스트 브랜치 ZIP](https://github.com/ssw12099/openSW_InstallONE_1team/archive/refs/heads/test.zip)을 사용하세요.
 
-> 현재는 정식 Release가 아닌 팀 개발·노트북 테스트용 준비판입니다. **`test` 브랜치 → Code → Download ZIP**에 검증용 소스와 실행 파일이 함께 들어 있습니다. 현재 `main`과 `test`의 소스·실행 파일·발표 자료는 같습니다.
-
-1. 위 ZIP을 받아 **전체 압축을 풀고 `InstallONE-테스트` 폴더를 엽니다**. `InstallONE.exe`와 `_internal` 폴더를 함께 두세요.
+1. 테스트 ZIP 전체를 풀고 저장소 폴더 안의 `InstallONE-테스트` 폴더를 엽니다. `InstallONE.exe`와 `_internal` 폴더를 함께 두세요.
 2. 관리 PC에서 **InstallONE.exe**를 실행합니다. Python·Node·Git을 별도로 설치할 필요가 없습니다.
 3. 첫 화면에서 **체험 → 준비하고 시작**을 선택합니다. 열린 브라우저에서 담당자 비밀번호를 설정합니다. 다음 실행부터는 실행 창에서 체험·실제 운영을 확인하고 **서버 시작**을 누릅니다. 실행 창을 닫으면 서버도 종료됩니다.
 4. **프로그램 설치**에서 `1~4번 PC에 Git 설치해 줘`를 입력해 흐름을 확인합니다. 체험 모드는 API 키와 실제 대상 PC 없이 사용할 수 있습니다.
