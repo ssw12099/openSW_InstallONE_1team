@@ -73,7 +73,7 @@ Windows 관리 PC에서 실습실 PC의 프로그램 설치와 작업 이력을 
 
 ## 개발은 각자, 협업 기록은 공통
 - `development/`: 통합 앱의 소스·테스트·빌드 도구입니다. 기능 브랜치에서 수정하고 PR로 검토합니다.
-- `InstallONE-테스트/`: Windows 테스트 실행 파일과 필수 런타임입니다. 소스 수정은 `development/`에서 하고 EXE는 빌드 후 갱신합니다.
+- [test 브랜치의 InstallONE-테스트 폴더](https://github.com/ssw12099/openSW_InstallONE_1team/tree/test/InstallONE-테스트)에 Windows 테스트 실행 파일과 필수 런타임을 보관합니다. 소스 수정은 `development/`에서 하고 EXE는 빌드 후 갱신합니다.
 - `docs/`: 일정, 개인별 개발 기록, 회의, 결정, 비교 결과를 함께 관리합니다.
 - `.github/`: 이슈·PR 작성 양식입니다.
 - 루트 README는 사용자 다운로드·빠른 시작과 협업 안내를 제공합니다. 상세 기능·개발·테스트 안내는 `development/README.md`에서 관리합니다.
