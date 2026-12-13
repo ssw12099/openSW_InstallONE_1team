@@ -69,7 +69,8 @@ class Preparation:
         self.running = False
         self.messages = queue.Queue()
         self.seat = tk.StringVar(value='1')
-        self.folder = tk.StringVar(value=str(folder))
+        output_folder = Path(sys.executable).resolve().parent if getattr(sys, 'frozen', False) else Path(folder)
+        self.folder = tk.StringVar(value=str(output_folder))
         root.title('InstallONE 대상 PC 준비')
         root.geometry('780x640')
         root.minsize(700, 560)
